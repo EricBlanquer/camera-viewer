@@ -325,6 +325,8 @@ NET_WM_STATE_MAXIMIZED_VERT_ATOM = "_NET_WM_STATE_MAXIMIZED_VERT"
 NET_WM_STATE_MAXIMIZED_HORZ_ATOM = "_NET_WM_STATE_MAXIMIZED_HORZ"
 NET_MOVERESIZE_WINDOW_ATOM = "_NET_MOVERESIZE_WINDOW"
 NET_WM_STATE_REMOVE = 0
+NET_WM_STATE_ADD = 1
+NET_WM_STATE_ABOVE_ATOM = "_NET_WM_STATE_ABOVE"
 NET_WM_SOURCE_APPLICATION = 1
 NET_MOVERESIZE_GEOMETRY_FLAGS = 0xF00
 NET_MOVERESIZE_SOURCE_SHIFT = 12
@@ -590,6 +592,13 @@ class X11WindowHints:
         self.send_root_message(NET_MOVERESIZE_WINDOW_ATOM, [
             X11.StaticGravity | NET_MOVERESIZE_GEOMETRY_FLAGS | NET_WM_SOURCE_APPLICATION << NET_MOVERESIZE_SOURCE_SHIFT,
             client.x(), client.y(), client.width(), client.height(),
+        ])
+        self.x_display.flush()
+
+    def set_keep_above(self, enabled: bool) -> None:
+        self.send_root_message(NET_WM_STATE_ATOM, [
+            NET_WM_STATE_ADD if enabled else NET_WM_STATE_REMOVE,
+            self.x_display.intern_atom(NET_WM_STATE_ABOVE_ATOM), 0, NET_WM_SOURCE_APPLICATION, 0,
         ])
         self.x_display.flush()
 
@@ -7081,6 +7090,7 @@ class MainWindow(QMainWindow):
         self.aspect_fitted = False
         self.tray: QSystemTrayIcon | None = None
         self.window_hints: X11WindowHints | None = None
+        self.restore_fullscreen = False
         self.normal_geometry: QRect | None = None
         self.dragged_alignment: str | None = None
         self.devices: list[AccountDevice | RtspCamera] = []
@@ -7777,7 +7787,10 @@ class MainWindow(QMainWindow):
         self.show_window()
 
     def show_window(self) -> None:
-        self.showNormal()
+        if self.restore_fullscreen:
+            self.showFullScreen()
+        else:
+            self.showNormal()
         self.raise_()
         self.activateWindow()
         if self.stream_worker is not None:
@@ -7798,6 +7811,7 @@ class MainWindow(QMainWindow):
             preview.set_display(False)
         self.overlay_timer.stop()
         self.hide_overlay()
+        self.restore_fullscreen = self.isFullScreen()
         self.hide()
         self.update_recording_badge()
 
@@ -9637,6 +9651,7 @@ class MainWindow(QMainWindow):
         else:
             self.normal_geometry = self.geometry()
             self.showFullScreen()
+        self.apply_keep_above()
 
     def update_cursor_autohide(self) -> None:
         self.cursor_position = QCursor.pos()
@@ -9718,6 +9733,11 @@ class MainWindow(QMainWindow):
             self.aspect_fitted = True
             QTimer.singleShot(0, self.fit_video_aspect)
         QTimer.singleShot(0, self.update_recording_badge)
+        QTimer.singleShot(0, self.apply_keep_above)
+
+    def apply_keep_above(self) -> None:
+        if self.window_hints is not None and self.isVisible():
+            self.window_hints.set_keep_above(self.isFullScreen())
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
@@ -9746,6 +9766,7 @@ class MainWindow(QMainWindow):
             self.apply_stream_quality()
             self.update_hidden_pause()
             self.update_cursor_autohide()
+            self.apply_keep_above()
             if not self.isFullScreen():
                 self.end_solo_camera()
             self.camera_mask_timer.start(0)

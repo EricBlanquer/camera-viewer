@@ -66,6 +66,27 @@ class TrayTest(unittest.TestCase):
         self.window.toggle_window()
         self.assertTrue(self.window.isVisible())
 
+    def test_fullscreen_window_stays_above_and_comes_back_fullscreen_from_tray(self) -> None:
+        self.window.reconnect = lambda: None
+        hints = Mock()
+        self.window.window_hints = hints
+        self.window.show()
+        self.window.toggle_fullscreen()
+        self.application.processEvents()
+        hints.set_keep_above.assert_called_with(True)
+        self.window.hide_to_tray()
+        self.window.show_window()
+        self.application.processEvents()
+        self.assertTrue(self.window.isFullScreen())
+        self.window.toggle_fullscreen()
+        self.application.processEvents()
+        hints.set_keep_above.assert_called_with(False)
+        self.window.hide_to_tray()
+        self.window.show_window()
+        self.application.processEvents()
+        self.assertFalse(self.window.isFullScreen())
+        self.window.window_hints = None
+
     def test_tray_click_raises_a_visible_window_behind_another_window(self) -> None:
         self.window.show()
         with patch.object(MainWindow, "isActiveWindow", return_value=False), \
