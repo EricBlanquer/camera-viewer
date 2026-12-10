@@ -147,6 +147,7 @@ Local playback stays in that camera's video pane and uses the same controls and 
 For an O-KAM, Imou Life account, or native iCam365 pane, the playback button offers the camera's microSD recordings and its local 24-hour recordings.
 Playback and tray menus use light text on dark backgrounds, including selected and disabled items.
 Selecting O-KAM microSD playback makes that camera the selected pane while the other live feed remains visible.
+Any playback returns its pane to the live stream after five minutes without mouse or keyboard input on its video or controls, unless a camera recording is still being downloaded; the `replay/return_to_live_seconds` setting changes that delay, and 0 keeps playback open.
 Imou and native iCam365 microSD playback stays in its camera pane while the other live feeds continue.
 The other camera views reconnect independently.
 Click either video to show or hide its own control bar; the bars are hidden initially and close within five seconds once the pointer is no longer on them, so they stay open while the timeline is scrolled or dragged.

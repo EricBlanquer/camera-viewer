@@ -408,6 +408,12 @@ PACER_POSITION_SECONDS = 0.25
 REPLAY_SPEEDS = (1, 2, 4, 8)
 LOCAL_REPLAY_MAX_SPEED = 4
 REPLAY_DEFAULT_REWIND_SECONDS = 60
+REPLAY_LIVE_RETURN_SETTING = "replay/return_to_live_seconds"
+REPLAY_LIVE_RETURN_SECONDS = 5 * 60
+REPLAY_ACTIVITY_EVENTS = frozenset({
+    QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseMove, QEvent.Type.Wheel,
+    QEvent.Type.KeyPress,
+})
 REPLAY_SPEED_LABEL = "{speed}x"
 LIVE_BUTTON_LABEL = "LIVE"
 LOADING_STATUS = "Loading {moment:%d/%m/%Y %H:%M:%S} {percent}%"
@@ -6187,6 +6193,44 @@ class Icam365ReplayWorker(CameraReplayWorker):
                 temporary.unlink(missing_ok=True)
 
 
+class ReplayIdleWatch(QObject):
+    def __init__(self, root: QWidget, timeout_ms: int, expired: Callable[[], None],
+                 busy: Callable[[], bool] = lambda: False) -> None:
+        super().__init__(root)
+        self.root = root
+        self.expired = expired
+        self.busy = busy
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(timeout_ms)
+        self.timer.timeout.connect(self.expire)
+        QApplication.instance().installEventFilter(self)
+        self.timer.start()
+
+    def stop(self) -> None:
+        self.timer.stop()
+        QApplication.instance().removeEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() in REPLAY_ACTIVITY_EVENTS and isinstance(watched, QWidget) and self.covers(watched):
+            self.timer.start()
+        return False
+
+    def covers(self, widget: QWidget | None) -> bool:
+        while widget is not None:
+            if widget is self.root:
+                return True
+            widget = widget.parentWidget()
+        return False
+
+    def expire(self) -> None:
+        if self.busy():
+            self.timer.start()
+            return
+        self.stop()
+        self.expired()
+
+
 class LocalReplayPane(QWidget):
     live_requested = pyqtSignal()
     fullscreen_requested = pyqtSignal()
@@ -6197,6 +6241,7 @@ class LocalReplayPane(QWidget):
         worker: StreamWorker | RtspStreamWorker | None = None,
         initial_detection: DetectionEvent | None = None,
         camera_recordings: bool = False,
+        live_return_ms: int = 0,
     ) -> None:
         super().__init__(parent)
         self.camera = camera
@@ -6288,6 +6333,10 @@ class LocalReplayPane(QWidget):
             self.timeline.range_changed.connect(self.load_remote_range)
             self.remote_worker.start()
             self.refresh_timer.setInterval(300_000)
+        self.idle_watch = ReplayIdleWatch(
+            self, live_return_ms, self.live_requested.emit,
+            lambda: self.remote_worker is not None and self.remote_worker.saving.is_set(),
+        ) if live_return_ms > 0 else None
         QTimer.singleShot(0, self.refresh_recordings)
 
     def show_overlay(self) -> None:
@@ -6708,6 +6757,8 @@ class LocalReplayPane(QWidget):
 
     def stop(self) -> None:
         self.closing = True
+        if self.idle_watch is not None:
+            self.idle_watch.stop()
         self.overlay_timer.stop()
         self.refresh_timer.stop()
         self.overlay.hide()
@@ -7149,6 +7200,7 @@ class MainWindow(QMainWindow):
         self.retry_pending = False
         self.detection_worker: DetectionWorker | None = None
         self.replay: ReplayController | None = None
+        self.replay_idle_watch: ReplayIdleWatch | None = None
         self.pending_replay: tuple[datetime | None] | None = None
         self.keep_player = False
         self.notifier = DesktopNotifier(self)
@@ -8081,7 +8133,8 @@ class MainWindow(QMainWindow):
         stack = self.primary_video_stack if selected else preview.video_stack
         worker = self.stream_worker if selected else preview.worker
         try:
-            replay = LocalReplayPane(camera, self.primary_pane if selected else preview, worker, event, camera_recordings)
+            replay = LocalReplayPane(camera, self.primary_pane if selected else preview, worker, event, camera_recordings,
+                                     self.replay_live_return_ms())
         except OSError:
             self.show_notice("Unable to open camera recordings." if camera_recordings else "Unable to open local recordings.")
             return
@@ -9231,6 +9284,9 @@ class MainWindow(QMainWindow):
         self.timeline.show()
         self.replay_save_button.setEnabled(False)
         self.set_status("Playback")
+        live_return_ms = self.replay_live_return_ms()
+        if live_return_ms > 0:
+            self.replay_idle_watch = ReplayIdleWatch(self.video, live_return_ms, self.exit_replay)
         self.replay.start(self.player.stdin, start)
 
     def exit_replay(self, resume: bool = True) -> None:
@@ -9238,6 +9294,10 @@ class MainWindow(QMainWindow):
             return
         replay = self.replay
         self.replay = None
+        if self.replay_idle_watch is not None:
+            self.replay_idle_watch.stop()
+            self.replay_idle_watch.deleteLater()
+            self.replay_idle_watch = None
         replay.stop()
         if self.replay_status_overlay is not None:
             self.replay_status_overlay.hide()
@@ -9246,6 +9306,9 @@ class MainWindow(QMainWindow):
         self.live_bar.show()
         if resume and self.stream_worker is None and self.account_worker is None:
             self.reconnect()
+
+    def replay_live_return_ms(self) -> int:
+        return max(0, self.settings.value(REPLAY_LIVE_RETURN_SETTING, REPLAY_LIVE_RETURN_SECONDS, int)) * 1000
 
     def show_window_without_stream(self) -> None:
         if not self.isVisible() or self.isMinimized():
