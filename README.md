@@ -136,6 +136,8 @@ With guard positions available, a single click on a saved position moves the cam
 The patrol button of an O-KAM pane moves the camera back and forth between its saved positions, for example 1, 2, 3, 4, 5, 4, 3, 2, with one step every 8 seconds.
 The patrol choice is remembered per camera on this computer, and the patrol runs only while Camera Viewer keeps that camera connected.
 A manual movement pauses the patrol for 30 seconds.
+When the patrol starts on a camera in smart night vision, which lights its white light on every movement, Camera Viewer switches it to black-and-white infrared night vision and returns it to smart night vision when the patrol stops, even after a restart; a camera in another night vision mode is left unchanged.
+Setting `movement/patrol_night_vision` to false leaves night vision unchanged during patrols.
 When local detection is on, a person or animal moving while the camera is still keeps it on that position until 10 seconds after the movement, for at most 2 minutes.
 The correction button of an O-KAM pane makes the camera recalibrate its pan and tilt, which takes about 20 seconds, then returns it to the saved position last recalled by Camera Viewer; other movements wait until the correction ends.
 When local detection is on, each saved position recalled by Camera Viewer is checked once the image stays still: it is compared with a reference image of that position, kept separately for color and infrared views in `~/.cache/okam-linux/positions`.

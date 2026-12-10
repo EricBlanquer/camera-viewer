@@ -138,6 +138,8 @@ RTSP_ACCOUNT = "rtsp"
 RTSP_CAMERAS_SETTING = "cameras/rtsp"
 RTSP_SOUND_SETTING = "audio/rtsp_sound"
 PATROL_SETTING = "movement/patrol"
+PATROL_NIGHT_VISION_SETTING = "movement/patrol_night_vision"
+PATROL_NIGHT_VISION_SWITCHED_SETTING = "movement/patrol_night_vision_switched"
 IMOU_PROVIDER = "imou"
 IMOU_ACCOUNT_PROVIDER = "imou_account"
 V380_PROVIDER = "v380"
@@ -354,6 +356,14 @@ WHITE_LIGHT_OFF_STATUS = "0"
 WHITE_LIGHT_SET_PATH = "trans_cmd_string.cgi?cmd=2109&command=0&light={light}&"
 WHITE_LIGHT_STATUS_PATH = "trans_cmd_string.cgi?cmd=2109&command=2&"
 VIDEO_QUALITY_PATH = "camera_control.cgi?param=16&value={value}&"
+CAMERA_PARAMS_PATH = "get_camera_params.cgi?"
+CAMERA_PARAMS_RESPONSE_COMMAND = 0x6003
+NIGHT_VISION_MODE_FIELD = "night_vision_mode"
+NIGHT_VISION_MODE_PATH = "camera_control.cgi?param=33&value={mode}&"
+NIGHT_VISION_INFRARED_PATH = "camera_control.cgi?param=14&value=1&"
+INFRARED_NIGHT_VISION_MODE = "0"
+SMART_NIGHT_VISION_MODE = "2"
+PATROL_NIGHT_VISION_RETRY_SECONDS = 60
 VIDEO_QUALITIES = {"Super HD": 100, "HD": 1, "SD": 2, "Low": 4}
 SUPER_HD_QUALITY = "Super HD"
 RESTART_REQUIRED_PIXELS = ("200", "300")
@@ -1566,6 +1576,20 @@ def apply_patrol(
     panel.set_patrol(enabled)
     if isinstance(worker, StreamWorker):
         worker.set_patrol(enabled)
+
+
+def link_patrol_night_vision(settings: QSettings | None, uid: str, worker: StreamWorker) -> None:
+    if settings is None:
+        return
+    worker.patrol_night_vision_enabled = settings.value(PATROL_NIGHT_VISION_SETTING, True, bool)
+    worker.patrol_night_vision_switched = settings.value(f"{PATROL_NIGHT_VISION_SWITCHED_SETTING}/{uid}", False, bool)
+    worker.patrol_night_vision_applied = worker.patrol_night_vision_switched
+    worker.patrol_night_vision_changed.connect(lambda switched: store_patrol_night_vision(settings, uid, switched))
+
+
+def store_patrol_night_vision(settings: QSettings, uid: str, switched: bool) -> None:
+    settings.setValue(f"{PATROL_NIGHT_VISION_SWITCHED_SETTING}/{uid}", switched)
+    settings.sync()
 
 
 def night_vision_target(camera: AccountDevice | RtspCamera) -> tuple[str, int, str] | None:
@@ -2819,6 +2843,7 @@ class StreamWorker(QThread):
     detections_failed = pyqtSignal(str)
     setting_completed = pyqtSignal(str, object)
     setting_failed = pyqtSignal(str, str)
+    patrol_night_vision_changed = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -2860,6 +2885,11 @@ class StreamWorker(QThread):
         self.patrol_next_at = 0.0
         self.patrol_rest_at: float | None = None
         self.patrol_hold_since: float | None = None
+        self.patrol_night_vision_enabled = False
+        self.patrol_night_vision_switched = False
+        self.patrol_night_vision_applied = False
+        self.patrol_night_vision_checked = False
+        self.patrol_night_vision_retry_at = 0.0
         self.position_references = PositionReferences(POSITION_DIRECTORY)
         self.position_check: PositionCheck | None = None
         self.position_correction: PositionCorrection | None = None
@@ -2875,6 +2905,7 @@ class StreamWorker(QThread):
         if enabled == self.patrol_requested.is_set():
             return
         LOG.info("Patrol %s for %s", "started" if enabled else "stopped", self.device.name)
+        self.patrol_night_vision_checked = False
         if enabled:
             self.patrol_requested.set()
         else:
@@ -2954,6 +2985,7 @@ class StreamWorker(QThread):
                 return
             login = authenticate_camera(session, password)
             self._read_capabilities(session, login.user, login.password)
+            self.patrol_night_vision_checked = False
             stream_started = True
             main_stream = self.main_stream
             self._request_stream(session, login.user, login.password, main_stream)
@@ -2966,6 +2998,7 @@ class StreamWorker(QThread):
                 self._process_control(session, login.user, login.password)
                 self._process_correction(session, login.user, login.password)
                 self._process_position(session, login.user, login.password)
+                self._process_patrol_night_vision(session, login.user, login.password)
                 self._process_patrol(session, login.user, login.password)
                 self._process_setting(session, login.user, login.password)
                 self._process_detections(session, login.user, login.password)
@@ -3363,6 +3396,46 @@ class StreamWorker(QThread):
         self.patrol_hold_since = None
         if self.local_detector is not None:
             self.local_detector.rest(None)
+
+    def _process_patrol_night_vision(self, session: CS2Session, user: str, password: str) -> None:
+        if not self.patrol_night_vision_enabled or time.monotonic() < self.patrol_night_vision_retry_at:
+            return
+        patrol = self.patrol_requested.is_set() and bool(self.patrol_presets)
+        try:
+            if patrol and not self.patrol_night_vision_switched:
+                if self.patrol_night_vision_checked:
+                    return
+                write_command(session, make_cgi_request(CAMERA_PARAMS_PATH, user, password))
+                params = read_response_fields(session, CAMERA_PARAMS_RESPONSE_COMMAND, {}, SETTING_RESPONSE_SECONDS)
+                if params is None:
+                    raise CS2Error("the camera did not return its night vision mode")
+                if params.get(NIGHT_VISION_MODE_FIELD) != SMART_NIGHT_VISION_MODE:
+                    self.patrol_night_vision_checked = True
+                    return
+                self._mark_patrol_night_vision(True)
+                self.patrol_night_vision_applied = False
+            if patrol and not self.patrol_night_vision_applied:
+                self._set_night_vision(session, user, password, INFRARED_NIGHT_VISION_MODE)
+                self.patrol_night_vision_applied = True
+                LOG.info("Night vision of %s switched to infrared for the patrol", self.device.name)
+            elif not patrol and self.patrol_night_vision_switched:
+                self._set_night_vision(session, user, password, SMART_NIGHT_VISION_MODE)
+                self._mark_patrol_night_vision(False)
+                LOG.info("Night vision of %s back to smart after the patrol", self.device.name)
+        except (CS2Error, OSError) as ex:
+            self.patrol_night_vision_retry_at = time.monotonic() + PATROL_NIGHT_VISION_RETRY_SECONDS
+            LOG.warning("Could not change the night vision of %s for the patrol: %s", self.device.name, ex)
+
+    def _mark_patrol_night_vision(self, switched: bool) -> None:
+        self.patrol_night_vision_switched = switched
+        self.patrol_night_vision_changed.emit(switched)
+
+    def _set_night_vision(self, session: CS2Session, user: str, password: str, mode: str) -> None:
+        for path in (NIGHT_VISION_MODE_PATH.format(mode=mode), NIGHT_VISION_INFRARED_PATH):
+            write_command(session, make_cgi_request(path, user, password))
+            response = read_command_result(session, (CAMERA_CONTROL_RESPONSE_COMMAND,), timeout=SETTING_RESPONSE_SECONDS)
+            if response is None or response[1] != 0:
+                raise CS2Error("the camera rejected the night vision mode")
 
     def _process_patrol(self, session: CS2Session, user: str, password: str) -> None:
         if not self.patrol_requested.is_set() or not self.patrol_presets or self.position_correction is not None:
@@ -5571,6 +5644,7 @@ class CameraPreview(QWidget):
             self.worker.set_display(self.isVisible())
             self.worker.set_main_stream(self.main_stream)
             self.worker.set_patrol(self.ptz_panel.patrol_active)
+            link_patrol_night_vision(self.settings, self.camera.uid, self.worker)
         self.worker.set_continuous(self.continuous_enabled)
         self.worker.local_detection_enabled = self.local_detection_enabled
         self.worker.local_motion_area = local_motion_area(self.settings, self.camera.uid)
@@ -9445,6 +9519,7 @@ class MainWindow(QMainWindow):
             )
             self.stream_worker.set_main_stream(self.main_stream_enabled(self.selected_device.uid))
             self.stream_worker.set_patrol(self.ptz_panel.patrol_active)
+            link_patrol_night_vision(self.settings, self.selected_device.uid, self.stream_worker)
         self.stream_worker.set_continuous(self.continuous_recording_enabled())
         self.stream_worker.local_detection_enabled = self.local_detection_enabled(self.selected_device.uid)
         self.stream_worker.local_motion_area = local_motion_area(self.settings, self.selected_device.uid)
