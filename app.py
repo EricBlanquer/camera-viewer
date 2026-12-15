@@ -221,6 +221,7 @@ CAMERA_CLOCK_RESPONSE_COMMAND = 0x6013
 CAMERA_TIME_FIELD = "now"
 CAMERA_CLOCK_TOLERANCE_SECONDS = 3
 CAMERA_CLOCK_RETRY_SECONDS = 600
+CAMERA_CLOCK_JUMP_SECONDS = 1
 PLAYER_FEED_FRAMES = 32
 PLAYER_FEED_POLL_SECONDS = 0.1
 LIVE_STREAM_PATH = "livestream.cgi?streamid=10&substream={substream}&"
@@ -3019,6 +3020,7 @@ class StreamWorker(QThread):
             last_keep_alive = last_video
             latency_guard = LiveLatencyGuard()
             frame_reader = CameraFrameReader()
+            video_timestamp: float | None = None
             while not self.stop_requested.is_set():
                 self._process_control(session, login.user, login.password)
                 self._process_correction(session, login.user, login.password)
@@ -3049,6 +3051,9 @@ class StreamWorker(QThread):
                 if not valid:
                     continue
                 last_video = time.monotonic()
+                if video_timestamp is not None and frame_reader.timestamp < video_timestamp - CAMERA_CLOCK_JUMP_SECONDS:
+                    latency_guard = LiveLatencyGuard()
+                video_timestamp = frame_reader.timestamp
                 delay = latency_guard.observe(frame_reader.timestamp, last_video)
                 if delay is not None:
                     raise P2PError(LIVE_DELAY_MESSAGE.format(delay=delay))

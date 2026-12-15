@@ -53,6 +53,20 @@ class CameraLiveSessionTest(unittest.TestCase):
             self.stream(worker, clock, read)
         self.assertEqual(clock.now, 116)
 
+    def test_live_session_continues_when_the_camera_clock_is_set_back(self) -> None:
+        clock = SimpleNamespace(now=100.0)
+        worker = StreamWorker(SimpleNamespace(uid="uid", name="Garden", device_password=""), "", io.BytesIO())
+
+        def read(reader: CameraFrameReader, _session: object) -> tuple[bytes, int]:
+            clock.now += 1
+            reader.timestamp = 5000 + clock.now - (30 if clock.now >= 110 else 0)
+            if clock.now >= 140:
+                worker.stop_requested.set()
+            return b"frame", 0
+
+        self.stream(worker, clock, read)
+        self.assertEqual(clock.now, 140)
+
     def test_live_session_starts_on_the_requested_stream_and_changes_it_without_reconnecting(self) -> None:
         clock = SimpleNamespace(now=100.0)
         continuous = Mock()
