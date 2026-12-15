@@ -140,6 +140,7 @@ RTSP_SOUND_SETTING = "audio/rtsp_sound"
 PATROL_SETTING = "movement/patrol"
 PATROL_NIGHT_VISION_SETTING = "movement/patrol_night_vision"
 PATROL_NIGHT_VISION_SWITCHED_SETTING = "movement/patrol_night_vision_switched"
+CAMERA_CLOCK_SYNC_SETTING = "clock/sync_okam"
 IMOU_PROVIDER = "imou"
 IMOU_ACCOUNT_PROVIDER = "imou_account"
 V380_PROVIDER = "v380"
@@ -215,6 +216,11 @@ MAX_DRAG_STEPS = 4
 VIDEO_READ_TIMEOUT_SECONDS = 2
 VIDEO_STALL_SECONDS = 12
 CAMERA_KEEP_ALIVE_SECONDS = 45
+CAMERA_CLOCK_PATH = "set_datetime.cgi?tz={tz}&ntp_enable=1&ntp_svr=time.windows.com&now={now}&"
+CAMERA_CLOCK_RESPONSE_COMMAND = 0x6013
+CAMERA_TIME_FIELD = "now"
+CAMERA_CLOCK_TOLERANCE_SECONDS = 3
+CAMERA_CLOCK_RETRY_SECONDS = 600
 PLAYER_FEED_FRAMES = 32
 PLAYER_FEED_POLL_SECONDS = 0.1
 LIVE_STREAM_PATH = "livestream.cgi?streamid=10&substream={substream}&"
@@ -1587,6 +1593,23 @@ def link_patrol_night_vision(settings: QSettings | None, uid: str, worker: Strea
     worker.patrol_night_vision_changed.connect(lambda switched: store_patrol_night_vision(settings, uid, switched))
 
 
+def link_camera_clock(settings: QSettings | None, worker: StreamWorker) -> None:
+    if settings is not None:
+        worker.clock_sync_enabled = settings.value(CAMERA_CLOCK_SYNC_SETTING, True, bool)
+
+
+def camera_clock_offset(status: dict[str, str], received: float) -> float | None:
+    try:
+        camera_time = int(status[CAMERA_TIME_FIELD])
+    except (KeyError, ValueError):
+        return None
+    return camera_time - received - time.localtime(received).tm_gmtoff
+
+
+def camera_clock_path(moment: float) -> str:
+    return CAMERA_CLOCK_PATH.format(tz=-time.localtime(moment).tm_gmtoff, now=int(moment))
+
+
 def store_patrol_night_vision(settings: QSettings, uid: str, switched: bool) -> None:
     settings.setValue(f"{PATROL_NIGHT_VISION_SWITCHED_SETTING}/{uid}", switched)
     settings.sync()
@@ -2890,6 +2913,8 @@ class StreamWorker(QThread):
         self.patrol_night_vision_applied = False
         self.patrol_night_vision_checked = False
         self.patrol_night_vision_retry_at = 0.0
+        self.clock_sync_enabled = True
+        self.clock_retry_at = 0.0
         self.position_references = PositionReferences(POSITION_DIRECTORY)
         self.position_check: PositionCheck | None = None
         self.position_correction: PositionCorrection | None = None
@@ -3096,7 +3121,24 @@ class StreamWorker(QThread):
 
     def _keep_session_open(self, session: CS2Session, user: str, password: str) -> None:
         write_command(session, make_cgi_request(CAMERA_STATUS_PATH, user, password))
-        read_response_fields(session, LOGIN_RESPONSE_COMMAND, {}, SETTING_RESPONSE_SECONDS)
+        status = read_response_fields(session, LOGIN_RESPONSE_COMMAND, {}, SETTING_RESPONSE_SECONDS)
+        self._check_clock(session, user, password, status, time.time())
+
+    def _check_clock(
+        self, session: CS2Session, user: str, password: str, status: dict[str, str] | None, received: float
+    ) -> None:
+        if not self.clock_sync_enabled or not status or time.monotonic() < self.clock_retry_at:
+            return
+        offset = camera_clock_offset(status, received)
+        if offset is None or abs(offset) < CAMERA_CLOCK_TOLERANCE_SECONDS:
+            return
+        self.clock_retry_at = time.monotonic() + CAMERA_CLOCK_RETRY_SECONDS
+        write_command(session, make_cgi_request(camera_clock_path(time.time()), user, password))
+        response = read_command_result(session, (CAMERA_CLOCK_RESPONSE_COMMAND,), timeout=SETTING_RESPONSE_SECONDS)
+        if response is None or response[1] != 0:
+            LOG.warning("%s did not accept its clock update", self.device.name)
+            return
+        LOG.info("Set the clock of %s, which was %+.0f s off", self.device.name, offset)
 
     def _process_detections(self, session: CS2Session, user: str, password: str) -> None:
         days = self.detection_days
@@ -3116,6 +3158,7 @@ class StreamWorker(QThread):
     def _read_capabilities(self, session: CS2Session, user: str, password: str) -> None:
         write_command(session, make_cgi_request(CAMERA_STATUS_PATH, user, password))
         status = read_response_fields(session, LOGIN_RESPONSE_COMMAND, {}, SETTING_RESPONSE_SECONDS) or {}
+        self._check_clock(session, user, password, status, time.time())
         self.patrol_presets = available_presets(status)
         self.guard_found.emit(status.get(GUARD_SUPPORT_FIELD) == "1", guard_preset(status))
         write_command(session, make_cgi_request(WHITE_LIGHT_STATUS_PATH, user, password))
@@ -5645,6 +5688,7 @@ class CameraPreview(QWidget):
             self.worker.set_main_stream(self.main_stream)
             self.worker.set_patrol(self.ptz_panel.patrol_active)
             link_patrol_night_vision(self.settings, self.camera.uid, self.worker)
+            link_camera_clock(self.settings, self.worker)
         self.worker.set_continuous(self.continuous_enabled)
         self.worker.local_detection_enabled = self.local_detection_enabled
         self.worker.local_motion_area = local_motion_area(self.settings, self.camera.uid)
@@ -9520,6 +9564,7 @@ class MainWindow(QMainWindow):
             self.stream_worker.set_main_stream(self.main_stream_enabled(self.selected_device.uid))
             self.stream_worker.set_patrol(self.ptz_panel.patrol_active)
             link_patrol_night_vision(self.settings, self.selected_device.uid, self.stream_worker)
+            link_camera_clock(self.settings, self.stream_worker)
         self.stream_worker.set_continuous(self.continuous_recording_enabled())
         self.stream_worker.local_detection_enabled = self.local_detection_enabled(self.selected_device.uid)
         self.stream_worker.local_motion_area = local_motion_area(self.settings, self.selected_device.uid)

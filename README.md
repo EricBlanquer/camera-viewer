@@ -144,6 +144,7 @@ When local detection is on, each saved position recalled by Camera Viewer is che
 The first still image of a position becomes its reference.
 An image that still differs after 12 seconds triggers a position correction, a return to the saved position, and a new reference image; a camera is corrected automatically at most once every 30 minutes.
 A patrol stays on a position while its image is being confirmed.
+While an O-KAM camera is connected, Camera Viewer sets its clock to this computer's time, like the official app does on each connection, whenever the camera's time stamp drifts by 3 seconds or more; setting `clock/sync_okam` to false leaves the camera clock unchanged.
 Compatible iCam365 camera panes have a bulb button that switches white light between On and Automatic.
 Local playback stays in that camera's video pane and uses the same controls and timeline as camera microSD playback, with recordings from the last 24 hours, pause, seeking, speeds up to 8x, sound, photo, saved clips, and full-screen controls; **LIVE** returns to the camera stream.
 For an O-KAM, Imou Life account, or native iCam365 pane, the playback button offers the camera's microSD recordings and its local 24-hour recordings.
