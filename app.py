@@ -623,15 +623,16 @@ class X11WindowHints:
         ])
         self.x_display.flush()
 
-    def set_keep_above(self, enabled: bool) -> None:
+    def set_keep_above(self, enabled: bool, window: QWidget | None = None) -> None:
         self.send_root_message(NET_WM_STATE_ATOM, [
             NET_WM_STATE_ADD if enabled else NET_WM_STATE_REMOVE,
             self.x_display.intern_atom(NET_WM_STATE_ABOVE_ATOM), 0, NET_WM_SOURCE_APPLICATION, 0,
-        ])
+        ], window)
         self.x_display.flush()
 
-    def send_root_message(self, atom: str, data: list[int]) -> None:
-        message = xevent.ClientMessage(window=self.window, client_type=self.x_display.intern_atom(atom), data=(32, data))
+    def send_root_message(self, atom: str, data: list[int], window: QWidget | None = None) -> None:
+        target = self.window if window is None else self.x_display.create_resource_object("window", int(window.winId()))
+        message = xevent.ClientMessage(window=target, client_type=self.x_display.intern_atom(atom), data=(32, data))
         self.x_display.screen().root.send_event(
             message, event_mask=X11.SubstructureRedirectMask | X11.SubstructureNotifyMask,
         )
@@ -7790,6 +7791,8 @@ class MainWindow(QMainWindow):
             self.detections_window.setWindowIcon(self.windowIcon())
             self.detections_window.detection_opened.connect(self.open_detection)
         self.detections_window.show_cameras(cameras)
+        self.apply_keep_above()
+        self.detections_window.raise_()
 
     def open_detection(self, event: DetectionEvent) -> None:
         if event.uid == getattr(getattr(self, "selected_device", None), "uid", None) or event.uid in self.previews:
@@ -10025,11 +10028,16 @@ class MainWindow(QMainWindow):
     def apply_keep_above(self) -> None:
         if self.window_hints is not None and self.isVisible():
             self.window_hints.set_keep_above(self.isFullScreen())
+        if self.window_hints is not None and self.detections_window is not None and self.detections_window.isVisible():
+            self.window_hints.set_keep_above(
+                self.isFullScreen() and self.isVisible() and not self.isMinimized(), self.detections_window,
+            )
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
         self.apply_stream_quality()
         self.update_hidden_pause()
+        self.apply_keep_above()
 
     def moveEvent(self, event: QMoveEvent) -> None:
         super().moveEvent(event)

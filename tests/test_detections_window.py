@@ -287,6 +287,24 @@ class DetectionsApplicationTest(DetectionStore):
             self.window.on_local_detection_ready(self.store(ENTRANCE, TODAY + timedelta(minutes=1)))
             notify.assert_called_once()
 
+    def test_the_window_stays_above_a_fullscreen_viewer_only(self) -> None:
+        self.window.window_hints = hints = Mock()
+        hints.frame_margins.return_value = None
+        hints.work_areas.return_value = []
+        self.window.reconnect = lambda: None
+        self.window.show()
+        self.window.toggle_fullscreen()
+        detections = self.open_window()
+        hints.set_keep_above.assert_called_with(True, detections)
+        self.window.hide_to_tray()
+        hints.set_keep_above.assert_called_with(False, detections)
+        self.window.show_window()
+        self.application.processEvents()
+        hints.set_keep_above.assert_called_with(True, detections)
+        self.window.toggle_fullscreen()
+        hints.set_keep_above.assert_called_with(False, detections)
+        self.window.window_hints = None
+
     def test_quitting_closes_the_window(self) -> None:
         detections = self.open_window()
         self.window.quit_requested = True
