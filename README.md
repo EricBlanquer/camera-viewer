@@ -287,7 +287,7 @@ Video controls and status messages remain hidden while Camera Viewer is behind a
 The tray menu enables local detection of people and animals while continuous recording is on.
 **Detections...** in the tray menu opens a window with every stored detection, newest first and grouped by day, each shown as the analyzed image with the detected people or animals outlined, its time, camera, and type.
 The buttons at the top keep one camera, scrolling down loads the previous days, and a new detection appears at once while the window is open.
-Clicking a detection, or pressing Enter on it, plays its excerpt in its camera pane, whatever its age; the Previous and Next buttons then move through that day's detections.
+Clicking a detection, or pressing Enter on it, plays its excerpt in its camera pane from five seconds before the detection, whatever its age; the Previous and Next buttons then move through that day's detections.
 An excerpt older than 24 hours stops on its last image, and the Play button plays it again from its beginning.
 When its camera is not displayed, the excerpt opens in the desktop's default video player instead, so the camera selection does not change.
 Desktop notifications for detections are off; setting `detections/notifications` to true in `~/.config/O-KAM Linux/O-KAM Linux.conf` turns them on.
@@ -309,7 +309,7 @@ At startup, excerpts listed in the day folders' metadata without a cover receive
 The `Detections` folder groups excerpts by day in `YYYY-MM-DD` folders, then in `animal` and `person` folders, then in one folder per camera; clips with both types use the `animal_person` folder, and each clip name starts with its type and camera name.
 The lenses of a multi-lens V380 camera share one camera folder, and existing excerpts are moved into their camera folder when Camera Viewer starts.
 Each day folder also contains a hidden `.metadata` folder describing its detections for the playback timeline.
-Local detections appear in red on the local playback timeline, and its Previous and Next buttons jump between detected passages.
+Local detections appear in red on the local playback timeline, and its Previous and Next buttons jump between detected passages, starting five seconds before each one when its excerpt covers them.
 When notifications are on, clicking a local detection notification plays that notification's excerpt in its camera pane, including when the viewer was hidden in the notification area.
 Detection notifications are sent to the desktop notification service with a click action, and fall back to the notification area message when that service is unavailable.
 Local detection clips and metadata are kept until deleted manually; the playback timeline shows detections from the last 24 hours, plus the day of an older detection opened from the **Detections** window, and turning off continuous recording pauses local analysis.

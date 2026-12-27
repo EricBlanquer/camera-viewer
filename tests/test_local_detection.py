@@ -872,7 +872,7 @@ class LocalReplayTest(unittest.TestCase):
             clip.write_bytes(b"media")
             first = datetime.now().replace(microsecond=0) - timedelta(minutes=1)
             event = DetectionEvent("camera", "Garden", first, first + timedelta(seconds=4),
-                                   ("person",), .8, clip, first - timedelta(seconds=5))
+                                   ("person",), .8, clip, first - timedelta(seconds=10))
             parent = QWidget()
             with patch("app.camera_recordings", return_value=[]), \
                     patch("app.load_events", return_value=[event]), \

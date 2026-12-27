@@ -438,6 +438,7 @@ REPLAY_SPEED_LABEL = "{speed}x"
 LIVE_BUTTON_LABEL = "LIVE"
 LOADING_STATUS = "Loading {moment:%d/%m/%Y %H:%M:%S} {percent}%"
 DETECTION_JUMP_MARGIN_SECONDS = 5
+DETECTION_LEAD_SECONDS = 5
 DETECTION_RECENT_SECONDS = 30
 DETECTION_MERGE_SECONDS = 10
 RECORDING_CHAIN_TOLERANCE_SECONDS = 5
@@ -6591,13 +6592,16 @@ class LocalReplayPane(QWidget):
         if event.clip not in self.recordings or event.clip_start is None:
             self.status_overlay.display("Detection excerpt unavailable")
             return
-        self.play_selected(self.recordings.index(event.clip), max(0.0, (event.first - event.clip_start).total_seconds()))
+        self.play_selected(self.recordings.index(event.clip), self.detection_offset(event))
+
+    def detection_offset(self, event: DetectionEvent) -> float:
+        return max(0.0, (event.first - event.clip_start).total_seconds() - DETECTION_LEAD_SECONDS)
 
     def jump_detection(self, direction: int) -> None:
         events = sorted(
             [(recording.start, path, 0.0) for path, recording in self.remote_recordings.items() if recording.detection]
             if self.remote_worker is not None else [
-                (event.first, event.clip, max(0.0, (event.first - event.clip_start).total_seconds()))
+                (event.first, event.clip, self.detection_offset(event))
                 for event in self.detected_events.values() if event.clip in self.recordings and event.clip_start is not None
             ], key=lambda event: event[0],
         )
@@ -6605,6 +6609,9 @@ class LocalReplayPane(QWidget):
             self.status_overlay.display("No detection in these recordings")
             return
         moment = self.displayed_moment() or self.timeline.center
+        current = self.detected_events.get(self.current_path)
+        if current is not None:
+            moment = max(moment, current.first)
         candidates = (event for event in events if event[0] < moment - timedelta(seconds=1)) if direction < 0 else (
             event for event in events if event[0] > moment + timedelta(seconds=1)
         )

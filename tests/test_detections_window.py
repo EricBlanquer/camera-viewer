@@ -2,6 +2,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -314,6 +315,27 @@ class DetectionsApplicationTest(DetectionStore):
             pane.stop()
         parent.close()
 
+    def test_previous_and_next_keep_their_order_during_the_seconds_before_a_detection(self) -> None:
+        start = datetime.now().replace(microsecond=0) - timedelta(minutes=9)
+        first, second, third = (self.store(ENTRANCE, start + timedelta(seconds=seconds)) for seconds in (0, 3, 60))
+        parent = QWidget()
+        with patch("app.camera_recordings", return_value=[]), patch.object(LocalReplayPane, "start_replay_player"):
+            pane = LocalReplayPane(ENTRANCE, parent, initial_detection=second)
+            pane.refresh_recordings()
+            for event, direction, expected in ((second, 1, third), (second, -1, first), (third, -1, second)):
+                with self.subTest(event=event.first, direction=direction):
+                    pane.play_detection(event)
+                    with patch.object(pane, "displayed_moment", return_value=event.first - timedelta(seconds=5)):
+                        pane.jump_detection(direction)
+                    self.assertEqual((pane.current_path, pane.pending_seek), (expected.clip, 5.0))
+            with patch.object(pane, "displayed_moment", return_value=second.first + timedelta(seconds=3)):
+                pane.jump_detection(-1)
+            self.assertEqual(pane.current_path, second.clip)
+            short = replace(first, clip_start=first.first - timedelta(seconds=2))
+            self.assertEqual(pane.detection_offset(short), 0)
+            pane.stop()
+        parent.close()
+
     def test_playback_reaches_a_detection_from_an_earlier_day_and_its_neighbours(self) -> None:
         earlier = TODAY - timedelta(days=12)
         previous, event = self.store(ENTRANCE, earlier - timedelta(hours=1)), self.store(ENTRANCE, earlier)
@@ -324,7 +346,7 @@ class DetectionsApplicationTest(DetectionStore):
             pane = LocalReplayPane(ENTRANCE, parent, initial_detection=event)
             pane.refresh_recordings()
             start.assert_called_once_with(str(event.clip))
-            self.assertEqual(pane.pending_seek, 10.0)
+            self.assertEqual(pane.pending_seek, 5.0)
             pane.refresh_recordings()
             start.assert_called_once()
             self.assertEqual(pane.recordings, [previous.clip, event.clip, recent.clip])
