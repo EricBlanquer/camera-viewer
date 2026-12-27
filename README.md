@@ -116,7 +116,8 @@ Full screen keeps its own order, starting from the windowed one: exchanging vide
 A docked window also keeps its own order, starting from the full-screen one.
 A camera profile applied in full screen sets the full-screen order.
 The same gesture works during playback.
-Use the right mouse button to drag the zoomed image or move a supported camera while multiple cameras are displayed.
+While a video is zoomed, during live view or playback, drag it with the left or right mouse button to move the visible area; zoom out completely to exchange videos again.
+Use the right mouse button to move a supported camera while multiple cameras are displayed.
 The camera panes share the available space equally in a side-by-side layout.
 Each camera has its own local playback, photo, recording, and zoom controls.
 Double-click a live or playback video to enter or leave full-screen view.
@@ -266,7 +267,7 @@ Use **Full screen** to expand the viewer.
 The existing media and settings paths retain their O-KAM Linux names so earlier recordings and account settings remain available.
 A counter at the top of the video shows the recording duration.
 For O-KAM cameras, use **Sound** to listen to or silence the camera microphone, and the bulb button to switch the camera's white light.
-The magnifier buttons zoom the picture locally.
+The magnifier buttons and the mouse wheel zoom the picture locally; the wheel keeps the point under the pointer in place.
 For O-KAM cameras, the arrow buttons send short pan and tilt pulses to the camera.
 For O-KAM cameras, drag the video horizontally or vertically with the right mouse button to move it by up to four short pulses; the left button also moves the camera when only one camera is displayed.
 For O-KAM cameras, **Preset 1** through **Preset 5** recall its saved positions.

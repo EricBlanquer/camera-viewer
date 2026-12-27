@@ -161,6 +161,37 @@ class VideoDragTest(unittest.TestCase):
         self.assertEqual([camera.uid for camera in self.window.ordered_devices()], [camera.uid for camera in self.cameras])
         self.assertFalse(video.click_timer.isActive())
 
+    def test_left_drag_pans_a_zoomed_video_without_reordering(self) -> None:
+        camera = self.cameras[2]
+        with patch("app.QTimer.singleShot"):
+            self.window.open_local_replay(camera)
+        self.application.processEvents()
+        self.window.stream_live = True
+        preview = self.window.previews[self.cameras[1].uid]
+        preview.live = True
+        original = [device.uid for device in self.window.ordered_devices()]
+        try:
+            for owner in (self.window, preview, self.window.local_replays[camera.uid]):
+                video = owner.video
+                center = video.rect().center()
+                commands = Mock(return_value=True)
+                with patch.object(owner, "_mpv_command", commands):
+                    video.wheel_zoomed.emit(2, video.width() // 2, video.height() // 2)
+                    before = owner.video_pan
+                    self.drag(video, video.mapToGlobal(center + QPoint(40, -20)))
+                    self.assertAlmostEqual(owner.video_pan[0] - before[0], 40 / (2 * video.width()))
+                    self.assertAlmostEqual(owner.video_pan[1] - before[1], -20 / (2 * video.height()))
+                    commands.assert_called_with(["set_property", "video-pan-y", owner.video_pan[1]])
+                    self.drag(video, video.mapToGlobal(center + QPoint(10 * video.width(), 0)))
+                    self.assertAlmostEqual(owner.video_pan[0], 0.25)
+                    self.assertEqual([device.uid for device in self.window.ordered_devices()], original)
+                    video.wheel_zoomed.emit(-2, video.width() // 2, video.height() // 2)
+                    self.assertEqual(owner.video_pan, (0.0, 0.0))
+            self.drag(self.video(0), self.video(1).mapToGlobal(self.video(1).rect().center()))
+            self.assertNotEqual([device.uid for device in self.window.ordered_devices()], original)
+        finally:
+            self.window.close_local_replay(camera.uid)
+
     def test_native_video_mouse_events_exchange_cameras(self) -> None:
         video = self.video(1)
         origin = video.rect().center()

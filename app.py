@@ -4000,6 +4000,7 @@ class VideoWidget(QWidget):
         self.drag_origin = QPoint()
         self.camera_uid = ""
         self.reorder_enabled = False
+        self.is_zoomed: Callable[[], bool] = lambda: False
         self.drag_camera_uid = ""
         self.drag_exceeded = False
         self.drag_button = Qt.MouseButton.NoButton
@@ -4187,7 +4188,8 @@ class VideoWidget(QWidget):
         self.drag_last = (x, y)
         self.drag_origin = position
         self.drag_button = button
-        self.drag_camera_uid = self.camera_uid if self.reorder_enabled and button == Qt.MouseButton.LeftButton else ""
+        reordering = self.reorder_enabled and button == Qt.MouseButton.LeftButton and not self.is_zoomed()
+        self.drag_camera_uid = self.camera_uid if reordering else ""
         self.drag_exceeded = False
 
     def _move_drag(self, x: int, y: int, position: QPoint) -> None:
@@ -5518,6 +5520,7 @@ class CameraPreview(QWidget):
         self.video.double_clicked.connect(lambda x, y: self.fullscreen_requested.emit())
         self.video.wheel_zoomed.connect(self.change_zoom)
         self.video.drag_moved.connect(self.pan_zoomed_video)
+        self.video.is_zoomed = lambda: self.zoom_level > 0
         self.video.dragged.connect(self.move_by_drag)
         self.frame = AspectVideoFrame(self.video)
         self.video_stack = QStackedWidget()
@@ -6425,6 +6428,7 @@ class LocalReplayPane(QWidget):
         self.remote_offset = 0.0
         self.rewind_after_load = False
         self.zoom_level = 0
+        self.video_pan = (0.0, 0.0)
         self.speed_index = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -6435,7 +6439,9 @@ class LocalReplayPane(QWidget):
         self.video.setStyleSheet("background-color: #171717;")
         self.video.clicked.connect(self.toggle_overlay)
         self.video.double_clicked.connect(lambda x, y: self.fullscreen_requested.emit())
-        self.video.wheel_zoomed.connect(lambda step, x, y: self.change_zoom(step))
+        self.video.wheel_zoomed.connect(self.change_zoom)
+        self.video.drag_moved.connect(self.pan_zoomed_video)
+        self.video.is_zoomed = lambda: self.zoom_level > 0
         self.frame = AspectVideoFrame(self.video)
         layout.addWidget(self.frame, 1)
         self.overlay = ControlsOverlay(self.video)
@@ -6749,6 +6755,7 @@ class LocalReplayPane(QWidget):
             if playlist_fd is not None:
                 os.close(playlist_fd)
         self.zoom_level = 0
+        self.video_pan = (0.0, 0.0)
         self.speed_index = 0
         self.controls.speed_button.setText(REPLAY_SPEED_LABEL.format(speed=self.playback_speeds[0]))
         set_button_icon(self.controls.play_button, "pause", "Pause")
@@ -6879,10 +6886,29 @@ class LocalReplayPane(QWidget):
             set_button_icon(self.controls.sound_button, "sound" if not muted else "sound_on",
                             "Listen to playback" if not muted else "Mute playback")
 
-    def change_zoom(self, step: int) -> None:
+    def change_zoom(self, step: int, x: int, y: int) -> None:
         level = min(MAX_ZOOM_LEVEL, max(0, self.zoom_level + step))
-        if mpv_request(self.socket_path, ["set_property", "video-zoom", level / 2])[0]:
-            self.zoom_level = level
+        if level == self.zoom_level or not self._mpv_command(["set_property", "video-zoom", level / 2]):
+            return
+        self.video_pan = zoomed_video_pan(
+            self.video_pan, self.zoom_level, level, x, y, self.video.width(), self.video.height()
+        )
+        self.zoom_level = level
+        self.apply_video_pan()
+
+    def pan_zoomed_video(self, dx: int, dy: int) -> None:
+        if self.zoom_level == 0:
+            return
+        self.video_pan = dragged_video_pan(
+            self.video_pan, self.zoom_level, dx, dy, self.video.width(), self.video.height()
+        )
+        self.apply_video_pan()
+
+    def apply_video_pan(self) -> None:
+        self.video_pan = apply_mpv_video_pan(self._mpv_command, self.video_pan, self.zoom_level)
+
+    def _mpv_command(self, command: list[object]) -> bool:
+        return mpv_request(self.socket_path, command)[0]
 
     def change_speed(self) -> None:
         index = (self.speed_index + 1) % len(self.playback_speeds)
@@ -7451,6 +7477,7 @@ class MainWindow(QMainWindow):
         self.video.clicked.connect(self.toggle_overlay)
         self.video.dragged.connect(self.move_by_drag)
         self.video.drag_moved.connect(self.pan_zoomed_video)
+        self.video.is_zoomed = lambda: self.zoom_level > 0
         self.video.wheel_zoomed.connect(self.change_zoom)
         self.video.double_clicked.connect(lambda x, y: self.toggle_fullscreen())
         self.video.camera_dragged.connect(self.drag_camera)
@@ -9648,6 +9675,7 @@ class MainWindow(QMainWindow):
             self.ptz_panel.hide()
         self.reset_recording_state()
         self.zoom_level = 0
+        self.video_pan = (0.0, 0.0)
         set_button_icon(
             self.sound_button, "sound_on" if self.sound_enabled else "sound",
             "Mute camera" if self.sound_enabled else "Listen to camera",
