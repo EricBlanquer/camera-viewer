@@ -109,7 +109,7 @@ from icam365 import (
     PLAYBACK_SPEED_PARAMETERS, PTZ_COMMAND, PTZ_POSITION_COMMAND, SAVE_SPEED, NativeRecording, NativeReplay, PlaybackStream,
     close_bridge, get_bridge, load_config as load_icam365_config,
 )
-from dahua import DahuaClient, DahuaError, set_forced_night_vision
+from dahua import DahuaClient, DahuaError, correct_clock, set_forced_night_vision
 import v380
 from imou import (
     IMOU_ACCOUNT_URL, IMOU_PRIVACY_MESSAGE, IMOU_REGIONS, IMOU_SECRET_MISSING_MESSAGE, IMOU_TRAFFIC_MESSAGE,
@@ -141,6 +141,7 @@ PATROL_SETTING = "movement/patrol"
 PATROL_NIGHT_VISION_SETTING = "movement/patrol_night_vision"
 PATROL_NIGHT_VISION_SWITCHED_SETTING = "movement/patrol_night_vision_switched"
 CAMERA_CLOCK_SYNC_SETTING = "clock/sync_okam"
+IMOU_CLOCK_SYNC_SETTING = "clock/sync_imou"
 IMOU_PROVIDER = "imou"
 IMOU_ACCOUNT_PROVIDER = "imou_account"
 V380_PROVIDER = "v380"
@@ -222,6 +223,7 @@ CAMERA_TIME_FIELD = "now"
 CAMERA_CLOCK_TOLERANCE_SECONDS = 3
 CAMERA_CLOCK_RETRY_SECONDS = 600
 CAMERA_CLOCK_JUMP_SECONDS = 1
+IMOU_CLOCK_CHECK_MS = 15 * 60 * 1000
 PLAYER_FEED_FRAMES = 32
 PLAYER_FEED_POLL_SECONDS = 0.1
 LIVE_STREAM_PATH = "livestream.cgi?streamid=10&substream={substream}&"
@@ -857,6 +859,29 @@ class NightVisionWorker(QThread):
             self.completed.emit(self.uid, self.forced, False, str(ex))
         except Exception:
             self.completed.emit(self.uid, self.forced, False, NIGHT_VISION_FAILURE_MESSAGE)
+
+
+class ImouClockWorker(QThread):
+    def __init__(self, cameras: list[tuple[str, str, tuple[str, int, str]]]) -> None:
+        super().__init__()
+        self.cameras = cameras
+
+    def run(self) -> None:
+        for uid, name, (host, _, username) in self.cameras:
+            if self.isInterruptionRequested():
+                return
+            try:
+                password = stored_secret(IMOU_PROVIDER, uid)
+                if not password:
+                    raise DahuaError(NIGHT_VISION_PASSWORD_MESSAGE)
+                with DahuaClient(host, username, password) as client:
+                    offset = correct_clock(client)
+                if offset is not None:
+                    LOG.info("Set the clock of %s, which was %+.1f s off", name, offset)
+            except DahuaError as ex:
+                LOG.warning("Unable to check the clock of %s: %s", name, ex)
+            except Exception as ex:
+                LOG.warning("Unable to check the clock of %s: %s", name, type(ex).__name__)
 
 
 class CameraFrameReader:
@@ -7367,6 +7392,11 @@ class MainWindow(QMainWindow):
         self.night_vision_timer.timeout.connect(self.apply_night_vision)
         self.night_vision_timer.start(NIGHT_VISION_TIMER_MS)
         QTimer.singleShot(0, self.apply_night_vision)
+        self.imou_clock_worker: ImouClockWorker | None = None
+        self.imou_clock_timer = QTimer(self)
+        self.imou_clock_timer.timeout.connect(self.sync_imou_clocks)
+        self.imou_clock_timer.start(IMOU_CLOCK_CHECK_MS)
+        QTimer.singleShot(0, self.sync_imou_clocks)
         self.rtsp_cameras = load_rtsp_cameras(self.settings)
         self.imou_accounts = load_imou_accounts(self.settings)
         self.imou_cameras = load_imou_cameras(self.settings, self.imou_accounts)
@@ -8107,6 +8137,24 @@ class MainWindow(QMainWindow):
             self.close()
         else:
             self.apply_night_vision()
+
+    def sync_imou_clocks(self) -> None:
+        if (self.close_pending or self.quit_requested or self.imou_clock_worker is not None
+                or self.suspension_status() is not None or not self.settings.value(IMOU_CLOCK_SYNC_SETTING, True, bool)):
+            return
+        cameras = [(camera.uid, camera.name, target) for camera in self.visible_devices()
+                   if (target := night_vision_target(camera)) is not None]
+        if not cameras:
+            return
+        self.imou_clock_worker = ImouClockWorker(cameras)
+        self.imou_clock_worker.finished.connect(self.on_imou_clocks_checked)
+        self.imou_clock_worker.start()
+
+    def on_imou_clocks_checked(self) -> None:
+        self.imou_clock_worker.deleteLater()
+        self.imou_clock_worker = None
+        if self.close_pending:
+            self.close()
 
     def standby_host(self) -> str:
         return self.settings.value(STANDBY_HOST_SETTING, "", str)
@@ -10230,6 +10278,9 @@ class MainWindow(QMainWindow):
         self.standby_timer.stop()
         self.stop_standby_probe()
         self.night_vision_timer.stop()
+        self.imou_clock_timer.stop()
+        if self.imou_clock_worker is not None:
+            self.imou_clock_worker.requestInterruption()
         self.reconnect_timer.stop()
         self.account_retry_timer.stop()
         self.layout_refresh_timer.stop()
@@ -10248,6 +10299,7 @@ class MainWindow(QMainWindow):
             or self.stream_worker is not None
             or self.detection_worker is not None
             or self.night_vision_workers
+            or self.imou_clock_worker is not None
             or self.retired_previews
             or self.retired_replays
         ):

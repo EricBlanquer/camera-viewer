@@ -3,8 +3,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import socket
 import struct
+import time
+from datetime import datetime
 from typing import Callable
 
 
@@ -35,6 +38,12 @@ DAHUA_DAY_NIGHT_COLOR = "Color"
 DAHUA_DAY_NIGHT_AUTOMATIC = "Brightness"
 DAHUA_FORCE_MODES = (DAHUA_DAY_NIGHT_FORCED,)
 DAHUA_RELEASE_MODES = (DAHUA_DAY_NIGHT_COLOR, DAHUA_DAY_NIGHT_AUTOMATIC)
+DAHUA_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+DAHUA_CLOCK_READ_SECONDS = 5
+DAHUA_CLOCK_POLL_SECONDS = 0.05
+DAHUA_CLOCK_ROUND_TRIP_SECONDS = 0.25
+DAHUA_CLOCK_TOLERANCE_SECONDS = 1
+DAHUA_CLOCK_LIMIT_SECONDS = 30 * 60
 
 
 class DahuaError(OSError):
@@ -187,6 +196,18 @@ class DahuaClient:
         if self.call("configManager.setConfig", {"name": name, "table": table, "options": []}).get("result") is not True:
             raise DahuaError(f"The camera refused its {name} configuration.")
 
+    def current_time(self) -> datetime:
+        reply = self.call("global.getCurrentTime")
+        try:
+            return datetime.strptime(reply["params"]["time"], DAHUA_TIME_FORMAT)
+        except (KeyError, TypeError, ValueError):
+            raise DahuaError("The camera does not provide its clock.") from None
+
+    def set_current_time(self, moment: datetime) -> None:
+        parameters = {"time": moment.strftime(DAHUA_TIME_FORMAT), "tolerance": 0}
+        if self.call("global.setCurrentTime", parameters).get("result") is not True:
+            raise DahuaError("The camera refused its clock update.")
+
 
 def set_forced_night_vision(client: DahuaClient, channel: int, forced: bool) -> bool:
     table = client.config(DAHUA_DAY_NIGHT_CONFIG)
@@ -208,3 +229,30 @@ def day_night_table(table: list, channel: int, profiles: list[int], mode: str) -
     for index in profiles:
         updated[channel][index]["Mode"] = mode
     return updated
+
+
+def clock_offset(client: DahuaClient) -> float:
+    deadline = time.monotonic() + DAHUA_CLOCK_READ_SECONDS
+    previous = None
+    while time.monotonic() < deadline:
+        sent = time.time()
+        camera_time = client.current_time()
+        received = time.time()
+        if received - sent > DAHUA_CLOCK_ROUND_TRIP_SECONDS:
+            previous = None
+        elif previous is not None and camera_time != previous:
+            return camera_time.timestamp() - (sent + received) / 2
+        else:
+            previous = camera_time
+        time.sleep(DAHUA_CLOCK_POLL_SECONDS)
+    raise DahuaError("The camera answered too slowly to read its clock.")
+
+
+def correct_clock(client: DahuaClient) -> float | None:
+    offset = clock_offset(client)
+    if not DAHUA_CLOCK_TOLERANCE_SECONDS <= abs(offset) < DAHUA_CLOCK_LIMIT_SECONDS:
+        return None
+    moment = math.floor(time.time()) + 1
+    time.sleep(max(0.0, moment - time.time()))
+    client.set_current_time(datetime.fromtimestamp(moment))
+    return offset
