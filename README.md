@@ -288,6 +288,7 @@ The tray menu enables local detection of people and animals while continuous rec
 **Detections...** in the tray menu opens a window with every stored detection, newest first and grouped by day, each shown as the analyzed image with the detected people or animals outlined, its time, camera, and type.
 The buttons at the top keep one camera, scrolling down loads the previous days, and a new detection appears at once while the window is open.
 Clicking a detection, or pressing Enter on it, plays its excerpt in its camera pane, whatever its age; the Previous and Next buttons then move through that day's detections.
+An excerpt older than 24 hours stops on its last image, and the Play button plays it again from its beginning.
 When its camera is not displayed, the excerpt opens in the desktop's default video player instead, so the camera selection does not change.
 Desktop notifications for detections are off; setting `detections/notifications` to true in `~/.config/O-KAM Linux/O-KAM Linux.conf` turns them on.
 Use **Local detection cameras** to enable or disable analysis and notifications independently for each camera.

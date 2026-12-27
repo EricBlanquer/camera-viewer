@@ -122,8 +122,8 @@ from rtsp_tunnel import (
 from detections_window import DetectionsWindow
 from hardware import hardware_decode_device
 from local_detection import (
-    MOTION_AREA_THRESHOLD, DetectionEngine, DetectionEvent, DetectionPipeline, add_missing_covers, load_events,
-    model_path, organize_events,
+    MOTION_AREA_THRESHOLD, PLAYBACK_PERIOD, DetectionEngine, DetectionEvent, DetectionPipeline, add_missing_covers,
+    load_events, model_path, organize_events,
 )
 from camera_position import (
     MISPLACED, PENDING, SAVED, SUSPECTED, PositionCheck, PositionCorrection, PositionReferences,
@@ -6833,13 +6833,22 @@ class LocalReplayPane(QWidget):
     def continue_after_end(self, path: Path | None) -> None:
         ended, eof = mpv_request(self.socket_path, ["get_property", "eof-reached"])
         if ended and eof is True:
-            self.select_relative(1)
+            if not self.earlier_detection(path):
+                self.select_relative(1)
             if path == self.current_path:
                 set_button_icon(self.controls.play_button, "play", "Play")
+
+    def earlier_detection(self, path: Path | None) -> bool:
+        event = self.detected_events.get(path)
+        return event is not None and event.first < datetime.now() - PLAYBACK_PERIOD
 
     def toggle_playing(self) -> None:
         if self.paused_moment is not None:
             self.seek_time(self.paused_moment)
+            return
+        if self.earlier_detection(self.current_path) and mpv_request(
+                self.socket_path, ["get_property", "eof-reached"]) == (True, True):
+            self.play_selected(self.recordings.index(self.current_path))
             return
         ready, paused = mpv_request(self.socket_path, ["get_property", "pause"])
         if ready and self.native_camera_recordings and not paused:

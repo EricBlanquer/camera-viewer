@@ -293,6 +293,27 @@ class DetectionsApplicationTest(DetectionStore):
         self.window.close()
         self.assertFalse(detections.isVisible())
 
+    def test_an_earlier_excerpt_stops_at_its_end_and_plays_again_from_its_beginning(self) -> None:
+        event = self.store(ENTRANCE, TODAY - timedelta(days=12))
+        recent = self.store(ENTRANCE, datetime.now().replace(microsecond=0) - timedelta(minutes=9))
+        latest = self.store(ENTRANCE, datetime.now().replace(microsecond=0) - timedelta(minutes=5))
+        parent = QWidget()
+        with patch("app.camera_recordings", return_value=[]), \
+                patch("app.mpv_request", return_value=(True, True)), \
+                patch.object(LocalReplayPane, "start_replay_player") as start:
+            pane = LocalReplayPane(ENTRANCE, parent, initial_detection=event)
+            pane.refresh_recordings()
+            pane.continue_after_end(event.clip)
+            self.assertEqual(pane.current_path, event.clip)
+            start.assert_called_once()
+            pane.toggle_playing()
+            self.assertEqual((pane.current_path, pane.pending_seek, start.call_count), (event.clip, 0, 2))
+            pane.play_detection(recent)
+            pane.continue_after_end(recent.clip)
+            self.assertEqual(pane.current_path, latest.clip)
+            pane.stop()
+        parent.close()
+
     def test_playback_reaches_a_detection_from_an_earlier_day_and_its_neighbours(self) -> None:
         earlier = TODAY - timedelta(days=12)
         previous, event = self.store(ENTRANCE, earlier - timedelta(hours=1)), self.store(ENTRANCE, earlier)
