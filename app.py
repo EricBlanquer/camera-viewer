@@ -122,8 +122,8 @@ from rtsp_tunnel import (
 from detections_window import DetectionsWindow
 from hardware import hardware_decode_device
 from local_detection import (
-    MOTION_AREA_THRESHOLD, PLAYBACK_PERIOD, DetectionEngine, DetectionEvent, DetectionPipeline, add_missing_covers,
-    load_events, model_path, organize_events,
+    EVENT_TAIL_SECONDS, MOTION_AREA_THRESHOLD, PLAYBACK_PERIOD, DetectionEngine, DetectionEvent, DetectionPipeline,
+    add_missing_covers, load_events, model_path, organize_events,
 )
 from camera_position import (
     MISPLACED, PENDING, SAVED, SUSPECTED, PositionCheck, PositionCorrection, PositionReferences,
@@ -438,7 +438,6 @@ REPLAY_SPEED_LABEL = "{speed}x"
 LIVE_BUTTON_LABEL = "LIVE"
 LOADING_STATUS = "Loading {moment:%d/%m/%Y %H:%M:%S} {percent}%"
 DETECTION_JUMP_MARGIN_SECONDS = 5
-DETECTION_LEAD_SECONDS = 5
 DETECTION_RECENT_SECONDS = 30
 DETECTION_MERGE_SECONDS = 10
 RECORDING_CHAIN_TOLERANCE_SECONDS = 5
@@ -489,6 +488,7 @@ LOCAL_DETECTION_SETTING = "detections/local_enabled"
 LOCAL_DETECTION_CAMERAS_SETTING = "detections/camera_enabled"
 LOCAL_MOTION_AREA_SETTING = "detections/motion_area_percent"
 DETECTION_NOTIFICATIONS_SETTING = "detections/notifications"
+DETECTION_TAIL_SETTING = "detections/seconds_after_movement"
 SECONDARY_STREAM_CAMERAS_SETTING = "view/secondary_stream"
 STANDBY_HOST_SETTING = "standby/host"
 STANDBY_PROBE_COMMAND = "ping"
@@ -1821,7 +1821,8 @@ def local_detection_engine() -> DetectionEngine:
     global _LOCAL_DETECTION_ENGINE
     with _LOCAL_DETECTION_LOCK:
         if _LOCAL_DETECTION_ENGINE is None or _LOCAL_DETECTION_ENGINE.stopped.is_set():
-            _LOCAL_DETECTION_ENGINE = DetectionEngine(continuous_directory())
+            tail_seconds = QSettings(STORAGE_NAME, STORAGE_NAME).value(DETECTION_TAIL_SETTING, EVENT_TAIL_SECONDS, int)
+            _LOCAL_DETECTION_ENGINE = DetectionEngine(continuous_directory(), max(1, tail_seconds))
         return _LOCAL_DETECTION_ENGINE
 
 
@@ -6592,16 +6593,13 @@ class LocalReplayPane(QWidget):
         if event.clip not in self.recordings or event.clip_start is None:
             self.status_overlay.display("Detection excerpt unavailable")
             return
-        self.play_selected(self.recordings.index(event.clip), self.detection_offset(event))
-
-    def detection_offset(self, event: DetectionEvent) -> float:
-        return max(0.0, (event.first - event.clip_start).total_seconds() - DETECTION_LEAD_SECONDS)
+        self.play_selected(self.recordings.index(event.clip))
 
     def jump_detection(self, direction: int) -> None:
         events = sorted(
-            [(recording.start, path, 0.0) for path, recording in self.remote_recordings.items() if recording.detection]
+            [(recording.start, path) for path, recording in self.remote_recordings.items() if recording.detection]
             if self.remote_worker is not None else [
-                (event.first, event.clip, self.detection_offset(event))
+                (event.first, event.clip)
                 for event in self.detected_events.values() if event.clip in self.recordings and event.clip_start is not None
             ], key=lambda event: event[0],
         )
@@ -6617,8 +6615,8 @@ class LocalReplayPane(QWidget):
         )
         selected = list(candidates)
         if selected:
-            _, path, offset = selected[-1] if direction < 0 else selected[0]
-            self.play_selected(self.recordings.index(path), offset)
+            _, path = selected[-1] if direction < 0 else selected[0]
+            self.play_selected(self.recordings.index(path))
         else:
             self.status_overlay.display("No earlier detection" if direction < 0 else "No later detection")
 
@@ -8043,7 +8041,9 @@ class MainWindow(QMainWindow):
         self.show_window()
 
     def show_window(self) -> None:
-        if self.restore_fullscreen:
+        if self.isVisible():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        elif self.restore_fullscreen:
             self.showFullScreen()
         else:
             self.showNormal()

@@ -41,16 +41,18 @@ MOTION_BLUR_SIZE = 5
 MOTION_PIXEL_THRESHOLD = 15
 MOTION_AREA_THRESHOLD = 0.002
 MOTION_CANDIDATE_SCORE = 0.25
-EVENT_MARGIN_SECONDS = 10
+EVENT_LEAD_SECONDS = 10
+EVENT_TAIL_SECONDS = 30
+RECORDING_DELAY_SECONDS = 15
+RECORDING_POLL_SECONDS = 2
 MIN_EXCERPT_SECONDS = 1
 EXCERPT_WIDTH = 1280
 EXCERPT_FPS = "15"
 EXCERPT_QUALITY = "25"
 EXCERPT_TIMEOUT_SECONDS = 90
 EXCERPT_TIMEOUT_FACTOR = 2.5
-EVENT_GAP_SECONDS = 3
 EVENT_CONFIRM_SECONDS = 2
-EVENT_MAX_SECONDS = 120
+EVENT_MAX_SECONDS = 600
 TRACK_MAX_AGE = timedelta(seconds=60)
 TRACK_NEARBY_AGE = timedelta(seconds=20)
 TRACK_OVERLAP_THRESHOLD = 0.25
@@ -277,9 +279,10 @@ def encode_cover(frame: bytes, boxes: tuple[tuple[float, float, float, float], .
 
 
 class EventTracker:
-    def __init__(self, uid: str, camera: str) -> None:
+    def __init__(self, uid: str, camera: str, tail_seconds: int = EVENT_TAIL_SECONDS) -> None:
         self.uid = uid
         self.camera = camera
+        self.tail_seconds = tail_seconds
         self.candidate: deque[tuple[datetime, dict[int, float]]] = deque()
         self.first: datetime | None = None
         self.last: datetime | None = None
@@ -335,7 +338,7 @@ class EventTracker:
 
     def observe(self, when: datetime, hits: list[DetectionHit], frame: bytes | None = None) -> list[DetectionEvent]:
         completed = []
-        if self.last is not None and (when - self.last).total_seconds() > EVENT_GAP_SECONDS:
+        if self.ended(when):
             completed.append(self.finish())
         found = self._match(when, hits)
         relevant = {identifier: score for identifier, score in found.items() if self._relevant(identifier)}
@@ -367,6 +370,9 @@ class EventTracker:
                 return completed
         self.candidate.append((when, found))
         return completed
+
+    def ended(self, when: datetime) -> bool:
+        return self.last is not None and (when - self.last).total_seconds() > self.tail_seconds
 
     def finish(self) -> DetectionEvent:
         assert self.first is not None and self.last is not None
@@ -751,10 +757,10 @@ def _excerpt_parts(
 
 def export_event(
     event: DetectionEvent, recordings: Path, prefix: str,
-    cancel: threading.Event | None = None,
+    cancel: threading.Event | None = None, tail_seconds: int = EVENT_TAIL_SECONDS,
 ) -> DetectionEvent:
-    first = event.first - timedelta(seconds=EVENT_MARGIN_SECONDS)
-    last = event.last + timedelta(seconds=EVENT_MARGIN_SECONDS)
+    first = event.first - timedelta(seconds=EVENT_LEAD_SECONDS)
+    last = event.last + timedelta(seconds=tail_seconds)
     segments = _source_segments(recordings, prefix, first, last, cancel)
     if not segments:
         raise OSError("No continuous recording covers the local detection.")
@@ -872,11 +878,13 @@ def _has_video_packets(path: Path, cancel: threading.Event | None = None) -> boo
 
 
 class DetectionEngine:
-    def __init__(self, recordings: Path) -> None:
+    def __init__(self, recordings: Path, tail_seconds: int = EVENT_TAIL_SECONDS) -> None:
         self.recordings = recordings
+        self.tail_seconds = tail_seconds
         self.condition = threading.Condition()
         self.latest: OrderedDict[str, tuple[DetectionPipeline, bytes, datetime]] = OrderedDict()
         self.trackers: dict[str, EventTracker] = {}
+        self.sources: dict[str, DetectionPipeline] = {}
         self.gates: dict[str, MotionGate] = {}
         self.processed: dict[str, int] = {}
         self.analyzed: dict[str, int] = {}
@@ -897,7 +905,8 @@ class DetectionEngine:
             self.condition.notify()
 
     def _tracker(self, pipeline: DetectionPipeline) -> EventTracker:
-        return self.trackers.setdefault(pipeline.uid, EventTracker(pipeline.uid, pipeline.camera))
+        self.sources[pipeline.uid] = pipeline
+        return self.trackers.setdefault(pipeline.uid, EventTracker(pipeline.uid, pipeline.camera, self.tail_seconds))
 
     def rest(self, pipeline: DetectionPipeline, since: datetime | None) -> None:
         with self.condition:
@@ -912,10 +921,22 @@ class DetectionEngine:
             current = self.latest.get(pipeline.uid)
             if current is not None and current[0] is pipeline:
                 del self.latest[pipeline.uid]
-            tracker = self.trackers.pop(pipeline.uid, None)
             self.gates.pop(pipeline.uid, None)
-        if tracker is not None and tracker.first is not None:
-            self.schedule(tracker.finish(), pipeline.prefix, pipeline.on_event)
+            tracker = self.trackers.get(pipeline.uid)
+            if tracker is not None and tracker.first is not None:
+                tracker.rest(None)
+            else:
+                self.trackers.pop(pipeline.uid, None)
+
+    def finish_events(self, when: datetime | None = None) -> None:
+        with self.condition:
+            finished = [(tracker.finish(), self.sources[uid]) for uid, tracker in self.trackers.items()
+                        if tracker.first is not None and (when is None or tracker.ended(when))]
+            for event, pipeline in finished:
+                if pipeline.stopped.is_set():
+                    del self.trackers[event.uid]
+        for event, pipeline in finished:
+            self.schedule(event, pipeline.prefix, pipeline.on_event)
 
     def schedule(self, event: DetectionEvent, prefix: str, callback: Callable[[DetectionEvent], None]) -> None:
         directory = _event_folder(event_directory(), event.uid, event.first)
@@ -962,11 +983,14 @@ class DetectionEngine:
             self.stopped.set()
             return
         while not self.stopped.is_set():
+            self.finish_events(datetime.now())
             with self.condition:
-                while not self.latest and not self.stopped.is_set():
+                if not self.latest and not self.stopped.is_set():
                     self.condition.wait(timeout=1)
                 if self.stopped.is_set():
                     break
+                if not self.latest:
+                    continue
                 _, (pipeline, frame, when) = self.latest.popitem(last=False)
                 if pipeline.uid not in self.gates:
                     self.gates[pipeline.uid] = MotionGate(pipeline.motion_area)
@@ -979,6 +1003,7 @@ class DetectionEngine:
                 LOG.error("Local detection inference stopped: %s", ex)
                 pipeline.on_error(f"Local detection stopped: {ex}")
                 self.stopped.set()
+                self.finish_events()
                 return
             with self.condition:
                 completed = self._tracker(pipeline).observe(when, found, frame)
@@ -989,6 +1014,14 @@ class DetectionEngine:
             if self.processed[pipeline.uid] % 30 == 0:
                 LOG.info("Local detection processed %d frames for %s, %d through the model",
                          self.processed[pipeline.uid], pipeline.camera, self.analyzed[pipeline.uid])
+
+    def _wait_for_recording(self, event: DetectionEvent, prefix: str) -> None:
+        end = event.last + timedelta(seconds=self.tail_seconds)
+        deadline = end + timedelta(seconds=RECORDING_DELAY_SECONDS)
+        self.stopped.wait(max(0.0, (end - datetime.now()).total_seconds()))
+        while not self.stopped.is_set() and datetime.now() < deadline \
+                and not _source_segments(self.recordings, prefix, end, datetime.now(), self.stopped):
+            self.stopped.wait(RECORDING_POLL_SECONDS)
 
     def _export(self) -> None:
         while not self.stopped.is_set():
@@ -1001,7 +1034,8 @@ class DetectionEngine:
                     if self.stopped.is_set():
                         break
                     try:
-                        finished = export_event(event, self.recordings, prefix, self.stopped)
+                        self._wait_for_recording(event, prefix)
+                        finished = export_event(event, self.recordings, prefix, self.stopped, self.tail_seconds)
                         save_event(path, finished, "ready")
                         LOG.info("Saved local detection %s", finished.clip.name)
                         try:
@@ -1022,6 +1056,7 @@ class DetectionEngine:
         with self.condition:
             self.condition.notify_all()
         self.inference.join(timeout=2)
+        self.finish_events()
         self.exporter.join(timeout=2)
 
 

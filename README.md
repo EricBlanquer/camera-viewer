@@ -287,7 +287,7 @@ Video controls and status messages remain hidden while Camera Viewer is behind a
 The tray menu enables local detection of people and animals while continuous recording is on.
 **Detections...** in the tray menu opens a window with every stored detection, newest first and grouped by day, each shown as the analyzed image with the detected people or animals outlined, its time, camera, and type.
 The buttons at the top keep one camera, scrolling down loads the previous days, and a new detection appears at once while the window is open.
-Clicking a detection, or pressing Enter on it, plays its excerpt in its camera pane from five seconds before the detection, whatever its age; the Previous and Next buttons then move through that day's detections.
+Clicking a detection, or pressing Enter on it, plays its whole excerpt in its camera pane, whatever its age; the Previous and Next buttons then move through that day's detections.
 An excerpt older than 24 hours stops on its last image, and the Play button plays it again from its beginning.
 When its camera is not displayed, the excerpt opens in the desktop's default video player instead, so the camera selection does not change.
 Desktop notifications for detections are off; setting `detections/notifications` to true in `~/.config/O-KAM Linux/O-KAM Linux.conf` turns them on.
@@ -298,9 +298,11 @@ The camera's video is decoded for that one frame on the computer's Intel graphic
 Only the decoding moves; the lens crop, the grid and the scaler keep running on the processor once a second, so the analyzed image is unchanged, and a computer without a usable render node decodes every feed in software exactly as before, which `CAMERA_VIEWER_VAAPI_DEVICE` set to `off` also forces.
 The model runs only when the frame, blurred in grayscale, differs from the camera's last analyzed frame over a minimum area, or when that analysis saw a possible person or animal below the detection threshold; otherwise the frame reuses that analysis's detections.
 The minimum area is 0.2 % of the frame; `detections/motion_area_percent/<camera ID>` in `~/.config/O-KAM Linux/O-KAM Linux.conf` sets another percentage for one camera, read when its connection starts.
+An event lasts as long as the person or animal is seen, and movement that resumes within 30 seconds, or a camera that reconnects, continues the same event; after 10 minutes the excerpt is saved and the next one starts.
 A person shape confirms an event only after its position or size changes, so motionless scenery that resembles a person is ignored.
 Cats, dogs, and birds recognized by the model are reported as animals without naming the species, because dark animals in infrared images are often confused.
-Event excerpts include up to ten seconds before and after the detected passage and are stored without audio in `Videos/O-KAM Linux/Detections`, using the system's configured Videos folder.
+Event excerpts include up to 10 seconds before the detected passage and 30 seconds after it, so they appear 30 to 45 seconds after the last movement, plus about a quarter of their length for encoding, and are stored without audio in `Videos/O-KAM Linux/Detections`, using the system's configured Videos folder.
+Setting `detections/seconds_after_movement` in `~/.config/O-KAM Linux/O-KAM Linux.conf` changes these 30 seconds, for both the end of the event and the excerpt, at the next start; 3 gives the short excerpts of earlier versions.
 Excerpts are cut to 1280 pixels wide at 15 frames per second and are encoded on the computer's Intel graphics through VAAPI when a render node passes the same encoding test as the V380 relay, which halves the processor time an export costs; an export that the graphics cannot encode is cut again in software, so it never fails for that reason, and `CAMERA_VIEWER_VAAPI_DEVICE` set to `off` keeps every export on the processor.
 Each excerpt embeds, as its `cover_land.jpg` Matroska cover, the analyzed frame with the highest detection score, with the detected people or animals outlined.
 File managers that use embedded covers, such as Dolphin, show this image as the excerpt's thumbnail instead of the first frame.
@@ -309,7 +311,7 @@ At startup, excerpts listed in the day folders' metadata without a cover receive
 The `Detections` folder groups excerpts by day in `YYYY-MM-DD` folders, then in `animal` and `person` folders, then in one folder per camera; clips with both types use the `animal_person` folder, and each clip name starts with its type and camera name.
 The lenses of a multi-lens V380 camera share one camera folder, and existing excerpts are moved into their camera folder when Camera Viewer starts.
 Each day folder also contains a hidden `.metadata` folder describing its detections for the playback timeline.
-Local detections appear in red on the local playback timeline, and its Previous and Next buttons jump between detected passages, starting five seconds before each one when its excerpt covers them.
+Local detections appear in red on the local playback timeline, and its Previous and Next buttons jump between detected passages, playing each excerpt from its beginning.
 When notifications are on, clicking a local detection notification plays that notification's excerpt in its camera pane, including when the viewer was hidden in the notification area.
 Detection notifications are sent to the desktop notification service with a click action, and fall back to the notification area message when that service is unavailable.
 Local detection clips and metadata are kept until deleted manually; the playback timeline shows detections from the last 24 hours, plus the day of an older detection opened from the **Detections** window, and turning off continuous recording pauses local analysis.

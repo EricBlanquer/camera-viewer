@@ -23,8 +23,8 @@ from app import (
 )
 import local_detection
 from local_detection import (
-    COVER_NAME, EVENT_MARGIN_SECONDS, MOTION_AREA_THRESHOLD, MOTION_CANDIDATE_SCORE, MOTION_PIXEL_THRESHOLD,
-    SAMPLE_BYTES, SAMPLE_HEIGHT, SAMPLE_WIDTH, SCORE_THRESHOLD, DetectionEngine, DetectionEvent, DetectionHit,
+    COVER_NAME, EVENT_LEAD_SECONDS, EVENT_MAX_SECONDS, EVENT_TAIL_SECONDS, MOTION_AREA_THRESHOLD,
+    MOTION_CANDIDATE_SCORE, MOTION_PIXEL_THRESHOLD, SAMPLE_BYTES, SAMPLE_HEIGHT, SAMPLE_WIDTH, SCORE_THRESHOLD, DetectionEngine, DetectionEvent, DetectionHit,
     DetectionPipeline, EventTracker, MotionGate, YoloXDetector, add_missing_covers, detection_video_filter,
     encode_cover, excerpt_command, export_event, install_model, load_events, organize_events, save_event,
 )
@@ -64,7 +64,7 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_two_nearby_hits_confirm_one_event_and_ignored_frames_close_it(self):
         start = datetime(2026, 9, 29, 17, 32, 30)
-        tracker = EventTracker("camera", "Garden")
+        tracker = EventTracker("camera", "Garden", 3)
         self.assertEqual(tracker.observe(start, [self.hit("person", .7)]), [])
         self.assertEqual(tracker.observe(start + timedelta(seconds=1), []), [])
         self.assertEqual(tracker.observe(start + timedelta(seconds=2), [self.hit("person", .8, (20, 10, 20, 20))]), [])
@@ -78,13 +78,13 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_different_single_classes_do_not_confirm_false_event(self):
         start = datetime(2026, 9, 29, 17)
-        tracker = EventTracker("camera", "Garden")
+        tracker = EventTracker("camera", "Garden", 3)
         for seconds, found in ((0, [self.hit("person", .6)]), (1, [self.hit("animal", .6)]), (4, [])):
             self.assertEqual(tracker.observe(start + timedelta(seconds=seconds), found), [])
 
     def test_motionless_person_shape_does_not_confirm_an_event(self):
         start = datetime(2026, 10, 1, 6, 29, 57)
-        tracker = EventTracker("camera", "Entrance")
+        tracker = EventTracker("camera", "Entrance", 3)
         boxes = ((131, 133, 189, 172), (132, 132, 189, 174), (128, 132, 194, 174), (127, 133, 192, 173))
         for seconds, box in enumerate(boxes):
             self.assertEqual(tracker.observe(start + timedelta(seconds=seconds), [self.hit("person", .8, box)]), [])
@@ -93,7 +93,7 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_person_crossing_in_two_frames_confirms_an_event(self):
         start = datetime(2026, 10, 1, 7)
-        tracker = EventTracker("camera", "Entrance")
+        tracker = EventTracker("camera", "Entrance", 3)
         self.assertEqual(tracker.observe(start, [self.hit("person", .7, (100, 100, 60, 150))]), [])
         self.assertEqual(tracker.observe(start + timedelta(seconds=1),
                                          [self.hit("person", .8, (150, 100, 60, 150))]), [])
@@ -103,7 +103,7 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_approaching_person_confirms_an_event(self):
         start = datetime(2026, 10, 1, 7)
-        tracker = EventTracker("camera", "Entrance")
+        tracker = EventTracker("camera", "Entrance", 3)
         self.assertEqual(tracker.observe(start, [self.hit("person", .7, (100, 100, 60, 150))]), [])
         self.assertEqual(tracker.observe(start + timedelta(seconds=1),
                                          [self.hit("person", .8, (95, 95, 70, 175))]), [])
@@ -111,7 +111,7 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_motionless_person_shape_does_not_label_or_extend_an_animal_event(self):
         start = datetime(2026, 10, 1, 7)
-        tracker = EventTracker("camera", "Entrance")
+        tracker = EventTracker("camera", "Entrance", 3)
         statue = self.hit("person", .8, (131, 133, 189, 172))
         for seconds, cat_box in enumerate(((400, 250, 60, 40), (410, 250, 60, 40))):
             self.assertEqual(tracker.observe(start + timedelta(seconds=seconds),
@@ -124,17 +124,26 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_sustained_event_splits_before_unbounded_clip(self):
         start = datetime(2026, 9, 29, 17)
-        tracker = EventTracker("camera", "Garden")
+        tracker = EventTracker("camera", "Garden", 3)
         events = []
-        for seconds in range(121):
+        for seconds in range(EVENT_MAX_SECONDS + 1):
             events += tracker.observe(start + timedelta(seconds=seconds), [self.hit("animal", .8)])
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].classes, ("animal",))
-        self.assertLessEqual((events[0].last - events[0].first).total_seconds(), 120)
+        self.assertLessEqual((events[0].last - events[0].first).total_seconds(), EVENT_MAX_SECONDS)
+
+    def test_event_lasts_while_movement_resumes_within_thirty_seconds(self):
+        start = datetime(2026, 12, 27, 17)
+        tracker = EventTracker("camera", "Garden")
+        events = []
+        for seconds in range(240):
+            moving = seconds < 5 or 34 <= seconds < 40 or 69 <= seconds < 180
+            events += tracker.observe(start + timedelta(seconds=seconds), [self.hit("animal", .8)] if moving else [])
+        self.assertEqual([(event.first, event.last) for event in events], [(start, start + timedelta(seconds=179))])
 
     def test_animal_keeps_one_track_after_a_short_detection_gap(self):
         start = datetime(2026, 9, 29, 20, 25)
-        tracker = EventTracker("camera", "Garden")
+        tracker = EventTracker("camera", "Garden", 3)
         self.assertEqual(tracker.observe(start, [self.hit("animal", .7, (138, 127, 68, 36))]), [])
         self.assertEqual(tracker.observe(start + timedelta(seconds=1),
                                          [self.hit("animal", .7, (132, 128, 67, 33))]), [])
@@ -148,7 +157,7 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_event_cover_is_the_best_detection_frame_with_its_boxes(self):
         start = datetime(2026, 10, 2, 9, 44, 42)
-        tracker = EventTracker("camera", "Kitchen")
+        tracker = EventTracker("camera", "Kitchen", 3)
         frames = [bytes([level]) * SAMPLE_BYTES for level in (20, 120, 220)]
         boxes = ((100, 100, 60, 150), (150, 100, 60, 150), (200, 100, 60, 150))
         for seconds, (frame, box, score) in enumerate(zip(frames, boxes, (.7, .9, .8))):
@@ -162,14 +171,14 @@ class EventTrackerTest(unittest.TestCase):
         self.assertGreater(red, 180)
         self.assertLess(blue, 100)
         self.assertIsNone(tracker.cover_source)
-        without_frames = EventTracker("camera", "Kitchen")
+        without_frames = EventTracker("camera", "Kitchen", 3)
         for seconds, box in enumerate(boxes[:2]):
             without_frames.observe(start + timedelta(seconds=seconds), [self.hit("person", .8, box)])
         self.assertIsNone(without_frames.observe(start + timedelta(seconds=9), [])[0].cover)
 
     def test_rest_reports_only_objects_moving_while_the_camera_is_still(self):
         start = datetime(2026, 10, 22, 0, 13, 47)
-        tracker = EventTracker("camera", "Garden")
+        tracker = EventTracker("camera", "Garden", 3)
         tracker.observe(start, [self.hit("animal", .6, (0, 200, 50, 100))])
         tracker.observe(start + timedelta(seconds=1), [self.hit("animal", .6, (80, 200, 50, 100))])
         rest = start + timedelta(seconds=2)
@@ -186,7 +195,7 @@ class EventTrackerTest(unittest.TestCase):
 
     def test_motionless_animal_still_confirms_an_event(self):
         start = datetime(2026, 10, 1, 5, 41, 43)
-        tracker = EventTracker("camera", "Garden")
+        tracker = EventTracker("camera", "Garden", 3)
         for seconds in range(2):
             self.assertEqual(tracker.observe(start + timedelta(seconds=seconds),
                                              [self.hit("animal", .74, (405, 170, 48, 61))]), [])
@@ -302,6 +311,51 @@ class DetectionEngineMotionTest(unittest.TestCase):
                 engine.stopped.set()
                 engine.inference.join(timeout=5)
 
+    def test_an_event_continues_when_the_camera_reconnects_and_ends_after_the_last_movement(self):
+        start = datetime.now()
+        hits = [DetectionHit("animal", .8, (10, 10, 20, 20))]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("local_detection.YoloXDetector"), patch("local_detection.model_path"), \
+                patch.object(DetectionEngine, "schedule") as schedule:
+            engine = DetectionEngine(Path(directory))
+            try:
+                first, second = (SimpleNamespace(uid="uid", camera="Jardin", prefix="Jardin", stopped=threading.Event(),
+                                                 on_event=Mock()) for _ in range(2))
+                for seconds in range(3):
+                    engine._tracker(first).observe(start + timedelta(seconds=seconds), hits)
+                first.stopped.set()
+                engine.remove(first)
+                engine.finish_events(start + timedelta(seconds=20))
+                schedule.assert_not_called()
+                engine._tracker(second).observe(start + timedelta(seconds=25), hits)
+                engine.finish_events(start + timedelta(seconds=55))
+                schedule.assert_not_called()
+                second.stopped.set()
+                engine.remove(second)
+                engine.finish_events(start + timedelta(seconds=56))
+                schedule.assert_called_once()
+                event, prefix, callback = schedule.call_args.args
+                self.assertEqual((event.first, event.last), (start, start + timedelta(seconds=25)))
+                self.assertEqual((prefix, callback), ("Jardin", second.on_event))
+                self.assertEqual(engine.trackers, {})
+            finally:
+                engine.close()
+
+    def test_an_event_in_progress_is_kept_when_the_application_closes(self):
+        hits = [DetectionHit("animal", .8, (10, 10, 20, 20))]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("local_detection.YoloXDetector"), patch("local_detection.model_path"), \
+                patch("local_detection.event_directory", return_value=Path(directory)):
+            engine = DetectionEngine(Path(directory))
+            pipeline = SimpleNamespace(uid="uid", camera="Jardin", prefix="Jardin", stopped=threading.Event(), on_event=Mock())
+            now = datetime.now()
+            for seconds in (2, 1):
+                engine._tracker(pipeline).observe(now - timedelta(seconds=seconds), hits)
+            engine.close()
+            stored = [json.loads(path.read_text(encoding="utf-8")) for path in Path(directory).rglob("*.json")]
+            self.assertEqual([(document["status"], document["last"]) for document in stored],
+                             [("pending", (now - timedelta(seconds=1)).isoformat())])
+
     @staticmethod
     def submit_and_wait(engine, pipeline, frame):
         expected = engine.processed.get(pipeline.uid, 0) + 1
@@ -309,6 +363,34 @@ class DetectionEngineMotionTest(unittest.TestCase):
         deadline = time.monotonic() + 5
         while engine.processed.get(pipeline.uid, 0) < expected and time.monotonic() < deadline:
             time.sleep(.01)
+
+
+class ExcerptTimingTest(unittest.TestCase):
+    def waited_seconds(self, ended: float, covered_after: float) -> float:
+        start = datetime.now()
+        clock = [start]
+
+        def wait(seconds):
+            clock[0] += timedelta(seconds=seconds)
+
+        engine = Mock(recordings=Path("/recordings"), tail_seconds=EVENT_TAIL_SECONDS, stopped=Mock(wait=wait, is_set=lambda: False))
+        event = DetectionEvent("camera", "Garden", start - timedelta(seconds=ended + 1),
+                               start - timedelta(seconds=ended), ("person",), .8)
+        end = event.last + timedelta(seconds=EVENT_TAIL_SECONDS)
+
+        def segments(_directory, _prefix, first, _last, _cancel):
+            self.assertEqual(first, end)
+            return [object()] if clock[0] >= end + timedelta(seconds=covered_after) else []
+
+        with patch("local_detection.datetime", Mock(now=lambda: clock[0])), \
+                patch("local_detection._source_segments", side_effect=segments):
+            DetectionEngine._wait_for_recording(engine, event, "Garden")
+        return (clock[0] - start).total_seconds()
+
+    def test_an_excerpt_waits_until_the_seconds_after_the_movement_are_recorded(self):
+        for ended, covered_after, expected in ((3, 0, 27), (31, 5, 4), (31, 60, 14), (3600, 0, 0), (3600, 9000, 0)):
+            with self.subTest(ended=ended, covered_after=covered_after):
+                self.assertEqual(self.waited_seconds(ended, covered_after), expected)
 
 
 class ModelInstallationTest(unittest.TestCase):
@@ -366,9 +448,9 @@ class ExcerptEncoderTest(unittest.TestCase):
             recordings = root / "Continuous"
             recordings.mkdir()
             start = datetime.now().replace(microsecond=0) - timedelta(minutes=1)
-            make_test_video(recordings / f"Garden_{start:%Y%m%d_%H%M%S}.mkv", 2 * EVENT_MARGIN_SECONDS + 4)
-            event = DetectionEvent("camera", "Garden", start + timedelta(seconds=EVENT_MARGIN_SECONDS),
-                                   start + timedelta(seconds=EVENT_MARGIN_SECONDS + 2), ("person",), .9)
+            make_test_video(recordings / f"Garden_{start:%Y%m%d_%H%M%S}.mkv", 2 * EVENT_LEAD_SECONDS + 4)
+            event = DetectionEvent("camera", "Garden", start + timedelta(seconds=EVENT_LEAD_SECONDS),
+                                   start + timedelta(seconds=EVENT_LEAD_SECONDS + 2), ("person",), .9)
             attempted = []
             real_run = local_detection._run
 
@@ -440,7 +522,7 @@ class RecordingExcerptTest(unittest.TestCase):
             recordings = root / "Continuous"
             recordings.mkdir()
             start = datetime.now().replace(microsecond=0) - timedelta(minutes=1)
-            segment = 2 * EVENT_MARGIN_SECONDS
+            segment = EVENT_LEAD_SECONDS + EVENT_TAIL_SECONDS
             for index in range(2):
                 path = recordings / f"Garden_{start + timedelta(seconds=index * segment):%Y%m%d_%H%M%S}.mkv"
                 subprocess.run([
@@ -452,7 +534,7 @@ class RecordingExcerptTest(unittest.TestCase):
             with patch("local_detection.event_directory", return_value=root / "Detections"):
                 finished = export_event(event, recordings, "Garden")
                 self.assertIsNotNone(finished.clip)
-                self.assertEqual(finished.clip_start, start + timedelta(seconds=segment - 1 - EVENT_MARGIN_SECONDS))
+                self.assertEqual(finished.clip_start, start + timedelta(seconds=segment - 1 - EVENT_LEAD_SECONDS))
                 day = root / "Detections" / f"{event.first:%Y-%m-%d}"
                 self.assertEqual(finished.clip.parent, day / "person" / "Garden")
                 self.assertTrue(finished.clip.name.startswith("person_Garden_"))
@@ -464,7 +546,7 @@ class RecordingExcerptTest(unittest.TestCase):
                     "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
                     str(finished.clip),
                 ], check=True, capture_output=True, text=True, timeout=10)
-                self.assertAlmostEqual(float(duration.stdout), 2 + 2 * EVENT_MARGIN_SECONDS, delta=1)
+                self.assertAlmostEqual(float(duration.stdout), 2 + EVENT_LEAD_SECONDS + EVENT_TAIL_SECONDS, delta=1)
 
     def test_excerpt_skips_the_last_instant_of_the_previous_segment(self):
         with tempfile.TemporaryDirectory(prefix="intraswitch_camera_detection_test_") as directory:
@@ -474,8 +556,8 @@ class RecordingExcerptTest(unittest.TestCase):
             start = datetime.now().replace(microsecond=0) - timedelta(minutes=1)
             make_test_video(recordings / f"Garden_{start:%Y%m%d_%H%M%S}.mkv", 10)
             make_test_video(recordings / f"Garden_{start + timedelta(seconds=10):%Y%m%d_%H%M%S}.mkv",
-                            2 * EVENT_MARGIN_SECONDS + 2)
-            first = 10 + EVENT_MARGIN_SECONDS - .16
+                            2 * EVENT_LEAD_SECONDS + 2)
+            first = 10 + EVENT_LEAD_SECONDS - .16
             event = DetectionEvent("camera", "Garden", start + timedelta(seconds=first),
                                    start + timedelta(seconds=first + 1.16), ("person",), .9)
             with patch("local_detection.event_directory", return_value=root / "Detections"):
@@ -500,7 +582,7 @@ class RecordingExcerptTest(unittest.TestCase):
                                    start + timedelta(seconds=22), ("animal",), .8)
             with patch("local_detection.event_directory", return_value=root / "Detections"):
                 finished = export_event(event, recordings, "Garden")
-                self.assertEqual(finished.clip_start, start + timedelta(seconds=20 - EVENT_MARGIN_SECONDS))
+                self.assertEqual(finished.clip_start, start + timedelta(seconds=20 - EVENT_LEAD_SECONDS))
                 packets = subprocess.run([
                     "ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0",
                     "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(finished.clip),
@@ -535,7 +617,7 @@ class RecordingExcerptTest(unittest.TestCase):
             self.assertEqual(finished.cover, cover)
             self.assertEqual(attached_image(extracted.clip), extracted.cover)
             detection_frame = subprocess.run([
-                "ffmpeg", "-v", "error", "-ss", str(EVENT_MARGIN_SECONDS + 3), "-i", str(extracted.clip),
+                "ffmpeg", "-v", "error", "-ss", str(EVENT_LEAD_SECONDS + 3), "-i", str(extracted.clip),
                 "-frames:v", "1",
                 "-vf", "scale=640:-2", "-f", "image2", "-c:v", "png", "pipe:1",
             ], check=True, capture_output=True, timeout=10).stdout
@@ -881,7 +963,7 @@ class LocalReplayTest(unittest.TestCase):
                 pane.refresh_recordings()
                 self.assertEqual(pane.recordings, [clip])
                 self.assertTrue(pane.timeline.recordings[0].detection)
-                play_selected.assert_called_once_with(0, 5.0)
+                play_selected.assert_called_once_with(0)
                 pane.stop()
             parent.close()
 

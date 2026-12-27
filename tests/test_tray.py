@@ -88,6 +88,24 @@ class TrayTest(unittest.TestCase):
         self.assertFalse(self.window.isFullScreen())
         self.window.window_hints = None
 
+    def test_showing_a_visible_window_keeps_its_state(self) -> None:
+        self.window.reconnect = lambda: None
+        self.window.show()
+        self.window.toggle_fullscreen()
+        self.window.show_window()
+        self.assertTrue(self.window.isFullScreen())
+        self.window.setWindowState(self.window.windowState() | Qt.WindowState.WindowMinimized)
+        self.window.show_window()
+        self.assertTrue(self.window.isFullScreen())
+        self.assertFalse(self.window.isMinimized())
+        self.window.hide_to_tray()
+        self.window.show_window()
+        self.window.toggle_fullscreen()
+        self.window.showMaximized()
+        self.window.show_window()
+        self.assertTrue(self.window.isMaximized())
+        self.assertFalse(self.window.isFullScreen())
+
     def test_tray_click_raises_a_visible_window_behind_another_window(self) -> None:
         self.window.show()
         with patch.object(MainWindow, "isActiveWindow", return_value=False), \
