@@ -264,6 +264,7 @@ class DetectionsWindow(QWidget):
         super().__init__()
         self.settings = settings
         self.cameras: dict[str, frozenset[str]] = {}
+        self.selected: set[str] = set()
         self.setObjectName("detectionsWindow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setWindowTitle(WINDOW_TITLE)
@@ -278,7 +279,8 @@ class DetectionsWindow(QWidget):
         self.filters.setSpacing(8)
         layout.addLayout(self.filters)
         self.filter_group = QButtonGroup(self)
-        self.filter_group.buttonClicked.connect(lambda button: self.show_detections())
+        self.filter_group.setExclusive(False)
+        self.filter_group.buttonClicked.connect(self.toggle_camera)
         self.empty = QLabel(NO_DETECTIONS_MESSAGE)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.empty, 1)
@@ -310,9 +312,8 @@ class DetectionsWindow(QWidget):
     def set_cameras(self, cameras: dict[str, frozenset[str]]) -> None:
         if cameras == self.cameras and self.filter_group.buttons():
             return
-        checked = self.filter_group.checkedButton()
-        selected = checked.property("camera") if checked is not None else ALL_CAMERAS_LABEL
         self.cameras = cameras
+        self.selected &= cameras.keys()
         while (item := self.filters.takeAt(0)) is not None:
             if item.widget() is not None:
                 self.filter_group.removeButton(item.widget())
@@ -321,15 +322,22 @@ class DetectionsWindow(QWidget):
             button = QPushButton(name.replace("&", "&&"))
             button.setCheckable(True)
             button.setProperty("camera", name)
-            button.setChecked(name == selected)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             self.filter_group.addButton(button)
             self.filters.addWidget(button)
         self.filters.addStretch(1)
-        if self.filter_group.checkedButton() is None:
-            self.filter_group.buttons()[0].setChecked(True)
+
+    def toggle_camera(self, button: QPushButton) -> None:
+        name = button.property("camera")
+        self.selected = set() if name == ALL_CAMERAS_LABEL else self.selected ^ {name}
+        self.show_detections()
 
     def show_detections(self) -> None:
-        self.model.show_cameras(self.cameras.get(self.filter_group.checkedButton().property("camera")))
+        for button in self.filter_group.buttons():
+            button.setChecked(button.property("camera") in (self.selected or {ALL_CAMERAS_LABEL}))
+        self.model.show_cameras(
+            frozenset().union(*(self.cameras[name] for name in self.selected)) if self.selected else None,
+        )
         self.view.scrollToTop()
         self.update_empty()
 

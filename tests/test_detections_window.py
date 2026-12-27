@@ -122,6 +122,9 @@ class DetectionsWindowTest(DetectionStore):
     def choose(self, camera: str) -> None:
         next(button for button in self.window.filter_group.buttons() if button.property("camera") == camera).click()
 
+    def checked(self) -> list[str]:
+        return [button.property("camera") for button in self.window.filter_group.buttons() if button.isChecked()]
+
     def load_all(self) -> None:
         while self.window.model.canFetchMore(QModelIndex()):
             self.window.model.fetchMore(QModelIndex())
@@ -146,9 +149,29 @@ class DetectionsWindowTest(DetectionStore):
         self.window.show_cameras(CAMERAS)
         self.assertEqual(len(self.labels()), 2)
         self.window.show_cameras({"Entrée": CAMERAS["Entrée"]})
-        self.assertEqual(self.window.filter_group.checkedButton().property("camera"), ALL_CAMERAS_LABEL)
+        self.assertEqual(self.checked(), [ALL_CAMERAS_LABEL])
         self.load_all()
         self.assertEqual(len(self.labels()), 4)
+
+    def test_several_cameras_are_shown_together(self) -> None:
+        garden = RtspCamera("rtsp:garden", "Jardin", "rtsp://192.0.2.12:8001/0")
+        for minute, camera in enumerate((ENTRANCE, KITCHEN, garden)):
+            self.store(camera, TODAY + timedelta(minutes=minute))
+        self.window.show_cameras({**CAMERAS, "Jardin": frozenset({garden.uid})})
+        for camera, checked, count in (
+                ("Entrée", ["Entrée"], 1), ("Jardin", ["Entrée", "Jardin"], 2), ("Entrée", ["Jardin"], 1),
+                ("Jardin", [ALL_CAMERAS_LABEL], 3), (ALL_CAMERAS_LABEL, [ALL_CAMERAS_LABEL], 3),
+                ("Cuisine", ["Cuisine"], 1), ("Entrée", ["Cuisine", "Entrée"], 2), (ALL_CAMERAS_LABEL, [ALL_CAMERAS_LABEL], 3)):
+            with self.subTest(camera=camera, checked=checked):
+                self.choose(camera)
+                self.assertEqual(self.checked(), checked)
+                self.assertEqual(len(self.labels()) - 1, count)
+        self.choose("Entrée")
+        self.choose("Jardin")
+        self.window.add_detection(self.store(KITCHEN, TODAY + timedelta(minutes=8)))
+        self.window.add_detection(self.store(garden, TODAY + timedelta(minutes=9)))
+        self.assertEqual(self.labels(), ["Today · 3", "12:09:00 · Jardin · person", "12:02:00 · Jardin · person",
+                                         "12:00:00 · Entrée · person"])
 
     def test_a_camera_without_detections_shows_a_message(self) -> None:
         self.store(ENTRANCE, TODAY)

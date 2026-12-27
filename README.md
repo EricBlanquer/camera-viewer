@@ -286,7 +286,7 @@ Camera selection, connection retries, and account errors preserve the window's v
 Video controls and status messages remain hidden while Camera Viewer is behind another application, minimized, or hidden; current messages reappear when its window becomes active.
 The tray menu enables local detection of people and animals while continuous recording is on.
 **Detections...** in the tray menu opens a window with every stored detection, newest first and grouped by day, each shown as the analyzed image with the detected people or animals outlined, its time, camera, and type.
-The buttons at the top keep one camera, scrolling down loads the previous days, and a new detection appears at once while the window is open.
+Each camera button at the top switches that camera on or off, so several cameras can be shown together, and **All cameras** shows them all again; scrolling down loads the previous days, and a new detection appears at once while the window is open.
 The window opens above a full-screen viewer, which comes back in front when a detection is played.
 Clicking a detection, or pressing Enter on it, plays its whole excerpt in its camera pane, whatever its age; the Previous and Next buttons then move through that day's detections.
 An excerpt older than 24 hours stops on its last image, and the Play button plays it again from its beginning.
