@@ -15,9 +15,9 @@ import urllib.request
 import uuid
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import BinaryIO, Callable
 
 from hardware import hardware_decode_device, hardware_encode_device
 
@@ -69,6 +69,10 @@ COVER_JPEG_QUALITY = 90
 COVER_BOX_COLOR = (40, 60, 230)
 COVER_BOX_THICKNESS = 2
 COVER_TEMPORARY_PREFIX = "intraswitch_camera_cover_"
+COVER_MAX_BYTES = 4 * 1024 * 1024
+MATROSKA_CONTAINERS = frozenset({0x18538067, 0x1941A469, 0x61A7})
+MATROSKA_FILE_DATA = 0x465C
+MATROSKA_CLUSTER = 0x1F43B675
 
 
 def model_path() -> Path:
@@ -543,27 +547,68 @@ def _organize_event(root: Path, metadata: Path, camera_folders: dict[str, str]) 
         _remove_empty_folders(root, metadata.parent)
 
 
+def _ready_event(root: Path, path: Path) -> DetectionEvent | None:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        clip = _clip_path(root, document["clip"]) if document["clip"] else None
+        if document["status"] != "ready" or clip is None or not clip.is_file():
+            return None
+        return DetectionEvent(
+            document["uid"], document["camera"], datetime.fromisoformat(document["first"]),
+            datetime.fromisoformat(document["last"]), _current_classes(document["classes"]), float(document["score"]),
+            clip, datetime.fromisoformat(document["clip_start"]),
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        LOG.warning("Invalid local detection event %s", path)
+        return None
+
+
 def load_events(uid: str, now: datetime | None = None) -> list[DetectionEvent]:
     root = event_directory()
     current = now or datetime.now()
     cutoff = current - PLAYBACK_PERIOD
     days = [cutoff + timedelta(days=offset) for offset in range((current.date() - cutoff.date()).days + 1)]
-    events = []
-    for path in (path for day in days
-                 for path in (root / day.strftime(EVENT_DAY_FORMAT) / METADATA_FOLDER / camera_key(uid)).glob("*.json")):
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-            first = datetime.fromisoformat(document["first"])
-            clip = _clip_path(root, document["clip"]) if document["clip"] else None
-            if document["uid"] == uid and first >= cutoff and document["status"] == "ready" and clip is not None and clip.is_file():
-                events.append(DetectionEvent(
-                    uid, document["camera"], first, datetime.fromisoformat(document["last"]),
-                    _current_classes(document["classes"]), float(document["score"]), clip,
-                    datetime.fromisoformat(document["clip_start"]),
-                ))
-        except (OSError, ValueError, KeyError, TypeError):
-            LOG.warning("Invalid local detection event %s", path)
-    return sorted(events, key=lambda event: event.first)
+    events = [_ready_event(root, path) for day in days
+              for path in (root / day.strftime(EVENT_DAY_FORMAT) / METADATA_FOLDER / camera_key(uid)).glob("*.json")]
+    return sorted((event for event in events if event is not None and event.uid == uid and event.first >= cutoff),
+                  key=lambda event: event.first)
+
+
+def detection_days() -> list[date]:
+    return sorted((date.fromisoformat(folder.name) for folder in event_directory().iterdir() if _is_day_folder(folder)),
+                  reverse=True)
+
+
+def load_day_events(day: date) -> list[DetectionEvent]:
+    root = event_directory()
+    events = [_ready_event(root, path)
+              for path in (root / day.strftime(EVENT_DAY_FORMAT) / METADATA_FOLDER).glob("*/*.json")]
+    return sorted((event for event in events if event is not None), key=lambda event: event.first, reverse=True)
+
+
+def _matroska_number(media: BinaryIO, marker: bool) -> int | None:
+    first = media.read(1)
+    if not first or not first[0]:
+        return None
+    length = 9 - first[0].bit_length()
+    data = first + media.read(length - 1)
+    if len(data) != length:
+        return None
+    value = int.from_bytes(data, "big")
+    return value if marker else value & ((1 << 7 * length) - 1)
+
+
+def read_cover(clip: Path) -> bytes | None:
+    with clip.open("rb") as media:
+        while (element := _matroska_number(media, True)) is not None and element != MATROSKA_CLUSTER:
+            size = _matroska_number(media, False)
+            if size is None:
+                return None
+            if element == MATROSKA_FILE_DATA:
+                return media.read(size) if size <= COVER_MAX_BYTES else None
+            if element not in MATROSKA_CONTAINERS:
+                media.seek(size, os.SEEK_CUR)
+    return None
 
 
 def _run(

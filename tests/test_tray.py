@@ -44,7 +44,7 @@ class TrayTest(unittest.TestCase):
         labels = [action.text() for action in menu.actions() if not action.isSeparator()]
         self.assertEqual(labels, [
             "Hide window",
-            "Detections",
+            "Detections...",
             "Cameras",
             "Camera layout",
             "Camera profiles",
