@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PyQt6.QtCore import QRect, QSettings
+from PyQt6.QtCore import QDeadlineTimer, QRect, QSettings
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
@@ -45,6 +45,11 @@ class OverlayLayoutTest(unittest.TestCase):
         self.window.close()
         self.directory.cleanup()
         QApplication.setQuitOnLastWindowClosed(True)
+
+    def wait_for_visibility(self, widget: QWidget, visible: bool) -> None:
+        deadline = QDeadlineTimer(5000)
+        while widget.isVisible() != visible and not deadline.hasExpired():
+            QTest.qWait(10)
 
     def test_live_overlays_share_dimensions_and_keep_all_controls_inside_each_video(self) -> None:
         for width in (720, 980, 1920, 720, 980):
@@ -117,7 +122,7 @@ class OverlayLayoutTest(unittest.TestCase):
             self.assertTrue(status.isVisible())
             other.show()
             other.activateWindow()
-            QTest.qWait(10)
+            self.wait_for_visibility(status, False)
             self.assertFalse(self.window.isActiveWindow())
             self.assertFalse(status.isVisible())
             status.display("Reconnecting to live video.", True)
@@ -125,7 +130,7 @@ class OverlayLayoutTest(unittest.TestCase):
             self.assertFalse(status.isVisible())
             self.assertIs(QApplication.activeWindow(), other)
             self.window.activateWindow()
-            QTest.qWait(10)
+            self.wait_for_visibility(status, True)
             self.assertTrue(status.isVisible())
             self.assertEqual(status.label.text(), "Reconnecting to live video.")
             status.hide()
