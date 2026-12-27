@@ -16,7 +16,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
 
-from app import AspectVideoFrame, CameraPreview, ICAM365_SERVER, IMOU_ACCOUNT_PROVIDER, POSITION_CORRECTION, LocalReplayPane, MainWindow, RTSP_ACCOUNT, RTSP_DENOISE_FILTER, SETTING_GUARD, RtspCamera, RtspStreamWorker, StreamWorker, icam365_light_request, icam365_ptz_request, load_rtsp_cameras, mpv_rtsp_command, valid_rtsp_url
+from app import AspectVideoFrame, CameraPreview, DETECTION_NOTIFICATIONS_SETTING, ICAM365_SERVER, IMOU_ACCOUNT_PROVIDER, POSITION_CORRECTION, LocalReplayPane, MainWindow, RTSP_ACCOUNT, RTSP_DENOISE_FILTER, SETTING_GUARD, RtspCamera, RtspStreamWorker, StreamWorker, icam365_light_request, icam365_ptz_request, load_rtsp_cameras, mpv_rtsp_command, valid_rtsp_url
 from icam365 import NativePreset
 
 
@@ -44,6 +44,7 @@ class TrayTest(unittest.TestCase):
         labels = [action.text() for action in menu.actions() if not action.isSeparator()]
         self.assertEqual(labels, [
             "Hide window",
+            "Detections",
             "Cameras",
             "Camera layout",
             "Camera profiles",
@@ -118,6 +119,7 @@ class TrayTest(unittest.TestCase):
     def test_detections_notify_only_after_the_first_check(self) -> None:
         with tempfile.TemporaryDirectory(prefix="intraswitch_okam_") as directory:
             self.window.settings = QSettings(str(Path(directory) / "settings.ini"), QSettings.Format.IniFormat)
+            self.window.settings.setValue(DETECTION_NOTIFICATIONS_SETTING, True)
             self.window.selected_device = SimpleNamespace(name="Jardin", uid="garden")
             self.window.devices = [self.window.selected_device]
             messages: list[tuple[str, str]] = []

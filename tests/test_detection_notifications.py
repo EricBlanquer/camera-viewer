@@ -14,8 +14,8 @@ from PyQt6.QtDBus import QDBusArgument, QDBusConnection, QDBusMessage
 from PyQt6.QtWidgets import QApplication
 
 from app import (
-    NOTIFICATION_DEFAULT_ACTION, NOTIFICATION_DEFAULT_LABEL, NOTIFICATIONS_PATH, NOTIFICATIONS_SERVICE,
-    DesktopNotifier, MainWindow,
+    DETECTION_NOTIFICATIONS_SETTING, NOTIFICATION_DEFAULT_ACTION, NOTIFICATION_DEFAULT_LABEL, NOTIFICATIONS_PATH,
+    NOTIFICATIONS_SERVICE, DesktopNotifier, MainWindow,
 )
 
 
@@ -151,6 +151,7 @@ class TrayMessageTest(unittest.TestCase):
                 window = MainWindow()
             if window.tray is None:
                 window.create_tray()
+            settings.setValue(DETECTION_NOTIFICATIONS_SETTING, True)
             activate = Mock()
             window.tray.showMessage = Mock()
             window.notifier.notify = lambda title, message, timeout, action, fallback: fallback()

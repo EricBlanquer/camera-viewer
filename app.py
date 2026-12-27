@@ -121,8 +121,8 @@ from rtsp_tunnel import (
 )
 from hardware import hardware_decode_device
 from local_detection import (
-    MOTION_AREA_THRESHOLD, DetectionEngine, DetectionEvent, DetectionPipeline, add_missing_covers, load_events,
-    model_path, organize_events,
+    MOTION_AREA_THRESHOLD, PLAYBACK_PERIOD, DetectionEngine, DetectionEvent, DetectionPipeline, add_missing_covers,
+    load_events, model_path, organize_events,
 )
 from camera_position import (
     MISPLACED, PENDING, SAVED, SUSPECTED, PositionCheck, PositionCorrection, PositionReferences,
@@ -486,6 +486,8 @@ DETECTION_SETTING = "detections/last_seen"
 LOCAL_DETECTION_SETTING = "detections/local_enabled"
 LOCAL_DETECTION_CAMERAS_SETTING = "detections/camera_enabled"
 LOCAL_MOTION_AREA_SETTING = "detections/motion_area_percent"
+DETECTION_NOTIFICATIONS_SETTING = "detections/notifications"
+DETECTION_MENU_LIMIT = 30
 SECONDARY_STREAM_CAMERAS_SETTING = "view/secondary_stream"
 STANDBY_HOST_SETTING = "standby/host"
 STANDBY_PROBE_COMMAND = "ping"
@@ -1387,6 +1389,14 @@ def create_menu(parent: QWidget) -> QMenu:
     menu = QMenu(parent)
     menu.setStyleSheet(MENU_STYLE)
     return menu
+
+
+def menu_text(text: str) -> str:
+    return text.replace("&", "&&")
+
+
+def detection_time_label(moment: datetime, now: datetime) -> str:
+    return f"{moment:%H:%M:%S}" if moment.date() == now.date() else f"{moment:%d/%m %H:%M:%S}"
 
 
 def set_replay_menu(button: QPushButton, remote: Callable[[], None], local: Callable[[], None]) -> None:
@@ -7397,6 +7407,7 @@ class MainWindow(QMainWindow):
         self.imou_clock_timer.timeout.connect(self.sync_imou_clocks)
         self.imou_clock_timer.start(IMOU_CLOCK_CHECK_MS)
         QTimer.singleShot(0, self.sync_imou_clocks)
+        self.card_detections: dict[str, list[str]] = {}
         self.rtsp_cameras = load_rtsp_cameras(self.settings)
         self.imou_accounts = load_imou_accounts(self.settings)
         self.imou_cameras = load_imou_cameras(self.settings, self.imou_accounts)
@@ -7695,6 +7706,8 @@ class MainWindow(QMainWindow):
         menu = create_menu(self)
         self.window_action = menu.addAction("Hide window")
         self.window_action.triggered.connect(self.on_window_action_triggered)
+        self.detections_menu = menu.addMenu("Detections")
+        self.detections_menu.aboutToShow.connect(self.update_detections_menu)
         self.cameras_menu = menu.addMenu("Cameras")
         self.cameras_menu.aboutToShow.connect(self.update_cameras_menu)
         self.camera_layout_menu = menu.addMenu("Camera layout")
@@ -7751,6 +7764,36 @@ class MainWindow(QMainWindow):
         self.window_action.setText("Hide window" if self.isVisible() else "Show window")
         self.camera_layout_menu.setEnabled(len(self.visible_devices()) > 1)
         self.add_account_action.setEnabled(self.account_worker is None)
+
+    def update_detections_menu(self) -> None:
+        for action in self.detections_menu.actions():
+            if action.menu() is not None:
+                action.menu().deleteLater()
+        self.detections_menu.clear()
+        for camera in self.menu_devices():
+            detections = self.camera_detections(camera)
+            if not detections:
+                continue
+            menu = self.detections_menu.addMenu(f"{menu_text(camera.name)} · {len(detections)}")
+            for moment, description, activate in detections[:DETECTION_MENU_LIMIT]:
+                menu.addAction(f"{detection_time_label(moment, datetime.now())} · {description}").triggered.connect(
+                    lambda checked=False, action=activate: action()
+                )
+            earlier = detections[DETECTION_MENU_LIMIT:]
+            if earlier:
+                menu.addAction(f"{len(earlier)} earlier...").triggered.connect(
+                    lambda checked=False, action=earlier[0][2]: action()
+                )
+        if self.detections_menu.isEmpty():
+            self.detections_menu.addAction("No detections in the last 24 hours").setEnabled(False)
+
+    def camera_detections(self, camera: AccountDevice | RtspCamera) -> list[tuple[datetime, str, Callable[[], None]]]:
+        cutoff = datetime.now() - PLAYBACK_PERIOD
+        detections = [(event.first, ", ".join(event.classes), functools.partial(self.open_local_detection, event))
+                      for event in load_events(camera.uid)]
+        detections += [(moment, "microSD recording", functools.partial(self.open_card_detection, camera.uid, moment))
+                       for moment in map(recording_time, self.card_detections.get(camera.uid, [])) if moment >= cutoff]
+        return sorted(detections, key=lambda detection: detection[0], reverse=True)
 
     def update_camera_layout_menu(self) -> None:
         for value, action in self.camera_layout_actions.items():
@@ -7906,6 +7949,7 @@ class MainWindow(QMainWindow):
     def on_detections_listed(self, names: list[str]) -> None:
         if isinstance(getattr(self, "selected_device", None), RtspCamera):
             return
+        self.card_detections[self.selected_device.uid] = names
         setting = f"{DETECTION_SETTING}/{self.selected_device.uid}"
         last_seen = self.settings.value(setting, "", str)
         if not last_seen and not self.settings.contains(setting) and len(self.devices) == 1:
@@ -7946,6 +7990,8 @@ class MainWindow(QMainWindow):
             self.show_notice(message)
 
     def notify_detection(self, title: str, message: str, activate: Callable[[], None]) -> None:
+        if not self.settings.value(DETECTION_NOTIFICATIONS_SETTING, False, bool):
+            return
         self.notifier.notify(title, message, DETECTION_MESSAGE_MS, activate,
                              lambda: self.show_tray_message(title, message, activate))
 

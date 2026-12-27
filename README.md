@@ -277,7 +277,7 @@ The title bar provides the desktop's minimize, maximize, and close buttons, and 
 Video controls are attached to the main window, so minimizing it while they are shown hands the keyboard focus to another application.
 The application and desktop launcher share the `camera-viewer` identity so the taskbar uses the Camera Viewer icon.
 When the desktop provides a notification area, Camera Viewer also shows an icon there.
-Click the icon to show or hide the window, or open its menu for camera selection, layout, stream choice, standby, camera setup, recording, and local detection settings.
+Click the icon to show or hide the window, or open its menu for recent detections, camera selection, layout, stream choice, standby, camera setup, recording, and local detection settings.
 Playback and camera controls are available in each camera's video pane.
 Opening Camera Viewer again from the application menu shows the running instance instead of starting a second one.
 Closing the window hides it and returns every pane from playback to live video; live video keeps running in the background so continuous recording and detection checks continue.
@@ -285,7 +285,10 @@ Clicking the tray icon brings a window behind other applications to the front; c
 Camera selection, connection retries, and account errors preserve the window's visibility, minimization, and focus.
 Video controls and status messages remain hidden while Camera Viewer is behind another application, minimized, or hidden; current messages reappear when its window becomes active.
 The tray menu enables local detection of people and animals while continuous recording is on.
-Use **Local detection cameras** to enable or disable analysis and notifications independently for each camera.
+The tray menu's **Detections** submenu lists, camera by camera, the detections of the last 24 hours with their time and type, newest first; clicking one plays it in its camera pane.
+Each camera shows its 30 latest detections, and the last entry opens the ones before them.
+Desktop notifications for detections are off; setting `detections/notifications` to true in `~/.config/O-KAM Linux/O-KAM Linux.conf` turns them on.
+Use **Local detection cameras** to enable or disable analysis, new menu entries, and notifications independently for each camera.
 The global detection switch preserves these camera choices; disabling a camera's detection keeps its video and continuous recording running.
 It analyzes one 640 × 360 frame per second with the SHA-256-verified OpenCV Zoo YOLOX-s model and confirms an event when the same object appears twice within two seconds.
 The camera's video is decoded for that one frame on the computer's Intel graphics through VAAPI when a render node passes the same test as the V380 relay, which is where most of this feature's own processor time used to go: the three feeds of this installation cost 23 seconds of processor time per minute of video in software and 11 seconds on the graphics, for the same sampled frames, and what remains is the three-lens camera's crop and grid.
@@ -304,7 +307,7 @@ The `Detections` folder groups excerpts by day in `YYYY-MM-DD` folders, then in 
 The lenses of a multi-lens V380 camera share one camera folder, and existing excerpts are moved into their camera folder when Camera Viewer starts.
 Each day folder also contains a hidden `.metadata` folder describing its detections for the playback timeline.
 Local detections appear in red on the local playback timeline, and its Previous and Next buttons jump between detected passages.
-Clicking a local detection notification plays that notification's excerpt in its camera pane, including when the viewer was hidden in the notification area.
+When notifications are on, clicking a local detection notification plays that notification's excerpt in its camera pane, including when the viewer was hidden in the notification area.
 Detection notifications are sent to the desktop notification service with a click action, and fall back to the notification area message when that service is unavailable.
 Local detection clips and metadata are kept until deleted manually; the playback timeline shows detections from the last 24 hours, and turning off continuous recording pauses local analysis.
 
@@ -314,7 +317,7 @@ Playback starts while the recording is still loading, with sound, pause, and spe
 The picture button saves the current image, and the download button saves the loaded recording as a Matroska file.
 Clicking a microSD detection notification opens that camera's playback at the detection, selecting the camera first when another one is selected.
 
-Every minute, Camera Viewer checks the selected O-KAM camera's microSD card for new detection recordings and shows a desktop notification with the time of the latest one.
+Every minute, Camera Viewer checks the selected O-KAM camera's microSD card for new detection recordings, lists them in the **Detections** submenu, and, when notifications are on, shows a desktop notification with the time of the latest one.
 The check uses the live connection.
 
 Camera Viewer records every checked live camera continuously on this computer, in ten-minute Matroska files in the desktop's `Videos/O-KAM Linux/Continuous` folder, and deletes files older than 24 hours.

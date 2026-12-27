@@ -18,8 +18,8 @@ from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 from app import (
-    LOCAL_DETECTION_CAMERAS_SETTING, LOCAL_MOTION_AREA_SETTING, LocalReplayPane, MainWindow, RtspCamera,
-    local_motion_area, measured_video_rate, update_local_detector,
+    DETECTION_NOTIFICATIONS_SETTING, LOCAL_DETECTION_CAMERAS_SETTING, LOCAL_MOTION_AREA_SETTING, LocalReplayPane,
+    MainWindow, RtspCamera, local_motion_area, measured_video_rate, update_local_detector,
 )
 import local_detection
 from local_detection import (
@@ -841,6 +841,7 @@ class CameraDetectionSettingsTest(unittest.TestCase):
         self.assertFalse(self.window.local_detection_enabled(self.living.uid))
 
     def test_already_queued_disabled_camera_event_updates_history_without_a_notification(self):
+        self.settings.setValue(DETECTION_NOTIFICATIONS_SETTING, True)
         self.window.set_camera_local_detection(self.living.uid, False)
         now = datetime.now()
         event = DetectionEvent(self.living.uid, self.living.name, now, now, ("person",), .8,
@@ -888,6 +889,7 @@ class LocalReplayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="intraswitch_camera_detection_test_") as directory:
             from PyQt6.QtCore import QSettings
             settings = QSettings(str(Path(directory) / "settings.ini"), QSettings.Format.IniFormat)
+            settings.setValue(DETECTION_NOTIFICATIONS_SETTING, True)
             with patch("app.QSettings", return_value=settings), patch("app.QTimer.singleShot"):
                 window = MainWindow()
             camera = RtspCamera("camera", "Garden", "rtsp://example.invalid")
