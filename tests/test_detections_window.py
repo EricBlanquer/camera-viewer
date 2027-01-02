@@ -355,6 +355,27 @@ class DetectionsApplicationTest(DetectionStore):
             pane.stop()
         parent.close()
 
+    def test_detections_cover_the_kept_recordings_of_a_camera_that_was_off(self) -> None:
+        start = datetime.now().replace(microsecond=0) - timedelta(days=3)
+        forgotten = self.store(ENTRANCE, start - timedelta(hours=1))
+        event = self.store(ENTRANCE, start + timedelta(minutes=3))
+        recordings = [Path(f"Entrance_{moment:%Y%m%d_%H%M%S}.mkv")
+                      for moment in (start, start + timedelta(minutes=10), datetime.now() - timedelta(minutes=5))]
+        parent = QWidget()
+        with patch("app.camera_recordings", return_value=recordings), \
+                patch("app.mpv_request", return_value=(True, True)), \
+                patch.object(LocalReplayPane, "start_replay_player"):
+            pane = LocalReplayPane(ENTRANCE, parent, initial_detection=event)
+            pane.refresh_recordings()
+            self.assertEqual(pane.recordings, [recordings[0], event.clip, *recordings[1:]])
+            self.assertNotIn(forgotten.clip, pane.recordings)
+            self.assertEqual(pane.current_path, event.clip)
+            for expected in recordings[1:]:
+                pane.continue_after_end(pane.current_path)
+                self.assertEqual(pane.current_path, expected)
+            pane.stop()
+        parent.close()
+
     def test_previous_and_next_play_whole_excerpts_in_order_even_before_the_detection(self) -> None:
         start = datetime.now().replace(microsecond=0) - timedelta(minutes=9)
         first, second, third = (self.store(ENTRANCE, start + timedelta(seconds=seconds)) for seconds in (0, 3, 60))

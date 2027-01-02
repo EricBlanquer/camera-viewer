@@ -569,10 +569,10 @@ def _ready_event(root: Path, path: Path) -> DetectionEvent | None:
         return None
 
 
-def load_events(uid: str, now: datetime | None = None) -> list[DetectionEvent]:
+def load_events(uid: str, now: datetime | None = None, since: datetime | None = None) -> list[DetectionEvent]:
     root = event_directory()
     current = now or datetime.now()
-    cutoff = current - PLAYBACK_PERIOD
+    cutoff = since or current - PLAYBACK_PERIOD
     days = [cutoff + timedelta(days=offset) for offset in range((current.date() - cutoff.date()).days + 1)]
     events = [_ready_event(root, path) for day in days
               for path in (root / day.strftime(EVENT_DAY_FORMAT) / METADATA_FOLDER / camera_key(uid)).glob("*.json")]
@@ -967,7 +967,8 @@ class DetectionEngine:
                     pipeline.uid, pipeline.camera, datetime.fromisoformat(data["first"]),
                     datetime.fromisoformat(data["last"]), _current_classes(data["classes"]), float(data["score"]),
                 )
-                if datetime.now() - event.last > RECORDING_RETENTION:
+                if (datetime.now() - event.last > RECORDING_RETENTION
+                        and not _source_segments(self.recordings, pipeline.prefix, event.first, event.last)):
                     path.unlink()
                     LOG.info("Discarded local detection %s because its recording is no longer kept", path)
                     continue

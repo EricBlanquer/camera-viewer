@@ -1889,14 +1889,12 @@ def continuous_prefix(camera: AccountDevice | RtspCamera) -> str:
 
 
 def camera_recordings(camera: AccountDevice | RtspCamera, active: set[Path] | None = None) -> list[Path]:
-    cutoff = datetime.now() - CONTINUOUS_RETENTION
     prefix = continuous_prefix(camera) + "_"
     latest_write = time.time() - REPLAY_FILE_IDLE_SECONDS
     active = active or set()
     recordings = []
     for path in continuous_directory().glob(f"{prefix}*{MATROSKA_SUFFIX}"):
-        started = segment_time(path)
-        if not path.name.startswith(prefix) or started is None or started < cutoff:
+        if not path.name.startswith(prefix) or segment_time(path) is None:
             continue
         try:
             details = path.stat()
@@ -1917,10 +1915,26 @@ def segment_time(path: Path) -> datetime | None:
         return None
 
 
-def prune_continuous_recordings(directory: Path, now: datetime, retention: timedelta) -> None:
+def recorded_time(path: Path) -> timedelta:
+    start = segment_time(path)
+    try:
+        elapsed = path.stat().st_mtime - start.timestamp() if start is not None else 0.0
+    except OSError:
+        return timedelta()
+    return timedelta(seconds=min(max(0.0, elapsed), CONTINUOUS_SEGMENT_SECONDS))
+
+
+def prune_continuous_recordings(directory: Path, retention: timedelta) -> None:
+    cameras: dict[str, list[Path]] = {}
     for path in directory.iterdir():
-        start = segment_time(path)
-        if start is not None and start < now - retention:
+        if segment_time(path) is not None:
+            cameras.setdefault(path.name.rsplit("_", 2)[0], []).append(path)
+    for paths in cameras.values():
+        kept = timedelta()
+        for path in sorted(paths, key=lambda path: path.name, reverse=True):
+            if kept < retention:
+                kept += recorded_time(path)
+                continue
             path.unlink(missing_ok=True)
             LOG.info("Deleted continuous recording %s", path.name)
 
@@ -1939,10 +1953,12 @@ def recover_continuous_recordings(directory: Path, raw_paths: tuple[Path, ...] |
                 check=False,
             )
             frames = int(result.stdout.strip().split(",")[0])
-            duration = datetime.fromtimestamp(raw_path.stat().st_mtime) - start if start is not None else timedelta()
+            recorded_until = raw_path.stat().st_mtime
+            duration = datetime.fromtimestamp(recorded_until) - start if start is not None else timedelta()
             if frames < MIN_RECORDING_FRAMES or duration.total_seconds() <= 0:
                 raise OSError("The interrupted recording is empty.")
             remux_to_matroska(raw_path, frames / duration.total_seconds(), output)
+            os.utime(output, (recorded_until, recorded_until))
             raw_path.unlink(missing_ok=True)
             LOG.info("Recovered interrupted recording %s", output.name)
         except (OSError, ValueError, IndexError, subprocess.TimeoutExpired) as ex:
@@ -1980,7 +1996,7 @@ class ContinuousRecorder:
             self.recorder = VideoRecorder(path)
             self.segment_started = now
             self.sequence_parameters = sequence_parameters
-            prune_continuous_recordings(self.directory, datetime.now(), CONTINUOUS_RETENTION)
+            prune_continuous_recordings(self.directory, CONTINUOUS_RETENTION)
         try:
             self.recorder.write(frame, keyframe, now)
         except OSError as ex:
@@ -5435,7 +5451,7 @@ class RtspStreamWorker(QThread):
                         self.recording_started.emit()
                 if time.monotonic() - last_prune >= 60:
                     try:
-                        prune_continuous_recordings(continuous_directory(), datetime.now(), CONTINUOUS_RETENTION)
+                        prune_continuous_recordings(continuous_directory(), CONTINUOUS_RETENTION)
                     except OSError as ex:
                         LOG.info("Could not prune continuous RTSP recordings: %s", ex)
                     last_prune = time.monotonic()
@@ -6422,6 +6438,7 @@ class LocalReplayPane(QWidget):
         self.detected_events: dict[Path, DetectionEvent] = {}
         self.initial_detection = initial_detection
         self.earlier_day: datetime | None = None
+        self.period_start = datetime.now() - PLAYBACK_PERIOD
         self.current_path: Path | None = None
         self.segment_durations: dict[Path, int] = {}
         self.pending_seek: float | None = None
@@ -6523,7 +6540,10 @@ class LocalReplayPane(QWidget):
             return
         try:
             continuous = camera_recordings(self.camera, self.active_recordings())
-            events = load_events(self.camera.uid)
+            self.period_start = datetime.now() - PLAYBACK_PERIOD
+            if continuous:
+                self.period_start = min(self.period_start, segment_time(continuous[0]))
+            events = load_events(self.camera.uid, since=self.period_start)
             if self.earlier_day is not None:
                 events = load_events(self.camera.uid, self.earlier_day) + events
             self.detected_events = {event.clip: event for event in events if event.clip is not None}
@@ -6553,7 +6573,7 @@ class LocalReplayPane(QWidget):
             return
         if not self.recordings:
             self.stop_player()
-            self.status_overlay.display("No local recordings from the last 24 hours")
+            self.status_overlay.display("No local recordings")
         elif self.current_path not in self.recordings:
             latest = continuous[-1] if continuous else self.recordings[-1]
             self.play_selected(self.recordings.index(latest), rewind=True)
@@ -6853,7 +6873,7 @@ class LocalReplayPane(QWidget):
 
     def earlier_detection(self, path: Path | None) -> bool:
         event = self.detected_events.get(path)
-        return event is not None and event.first < datetime.now() - PLAYBACK_PERIOD
+        return event is not None and event.first < self.period_start
 
     def toggle_playing(self) -> None:
         if self.paused_moment is not None:
@@ -10457,7 +10477,7 @@ def main() -> int:
         threading.Thread(
             target=lambda: (
                 recover_continuous_recordings(directory, raw_paths),
-                prune_continuous_recordings(directory, datetime.now(), CONTINUOUS_RETENTION),
+                prune_continuous_recordings(directory, CONTINUOUS_RETENTION),
             ),
             daemon=True,
         ).start()

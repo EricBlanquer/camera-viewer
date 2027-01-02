@@ -148,7 +148,7 @@ A patrol stays on a position while its image is being confirmed.
 While an O-KAM camera is connected, Camera Viewer sets its clock to this computer's time, like the official app does on each connection, whenever the camera's time stamp drifts by 3 seconds or more; setting `clock/sync_okam` to false leaves the camera clock unchanged.
 For Imou cameras with local video access, Camera Viewer checks the clock at startup and every 15 minutes through the camera's local address and device password, and sets it to this computer's time when it is off by one second or more; a difference of 30 minutes or more, such as another time zone, is left unchanged, and setting `clock/sync_imou` to false disables the check.
 Compatible iCam365 camera panes have a bulb button that switches white light between On and Automatic.
-Local playback stays in that camera's video pane and uses the same controls and timeline as camera microSD playback, with recordings from the last 24 hours, pause, seeking, speeds up to 8x, sound, photo, saved clips, and full-screen controls; **LIVE** returns to the camera stream.
+Local playback stays in that camera's video pane and uses the same controls and timeline as camera microSD playback, with the kept recordings, pause, seeking, speeds up to 8x, sound, photo, saved clips, and full-screen controls; **LIVE** returns to the camera stream.
 For an O-KAM, Imou Life account, or native iCam365 pane, the playback button offers the camera's microSD recordings and its local 24-hour recordings.
 Playback and tray menus use light text on dark backgrounds, including selected and disabled items.
 Selecting O-KAM microSD playback makes that camera the selected pane while the other live feed remains visible.
@@ -290,7 +290,7 @@ The tray menu enables local detection of people and animals while continuous rec
 Each camera button at the top switches that camera on or off, so several cameras can be shown together, and **All cameras** shows them all again; scrolling down loads the previous days, and a new detection appears at once while the window is open.
 The window opens above a full-screen viewer, which comes back in front when a detection is played.
 Clicking a detection, or pressing Enter on it, plays its whole excerpt in its camera pane, whatever its age; the Previous and Next buttons then move through that day's detections.
-An excerpt older than 24 hours stops on its last image, and the Play button plays it again from its beginning.
+An excerpt older than both the last 24 hours and the kept recordings stops on its last image, and the Play button plays it again from its beginning.
 When its camera is not displayed, the excerpt opens in the desktop's default video player instead, so the camera selection does not change.
 Desktop notifications for detections are off; setting `detections/notifications` to true in `~/.config/O-KAM Linux/O-KAM Linux.conf` turns them on.
 Use **Local detection cameras** to enable or disable analysis and notifications independently for each camera.
@@ -316,7 +316,7 @@ Each day folder also contains a hidden `.metadata` folder describing its detecti
 Local detections appear in red on the local playback timeline, and its Previous and Next buttons jump between detected passages, playing each excerpt from its beginning.
 When notifications are on, clicking a local detection notification plays that notification's excerpt in its camera pane, including when the viewer was hidden in the notification area.
 Detection notifications are sent to the desktop notification service with a click action, and fall back to the notification area message when that service is unavailable.
-Local detection clips and metadata are kept until deleted manually; the playback timeline shows detections from the last 24 hours, plus the day of an older detection opened from the **Detections** window, and turning off continuous recording pauses local analysis.
+Local detection clips and metadata are kept until deleted manually; the playback timeline shows detections from the last 24 hours and from the whole period of the kept recordings, plus the day of an older detection opened from the **Detections** window, and turning off continuous recording pauses local analysis.
 
 For O-KAM cameras, **Camera recordings** in the playback menu switches the window to the recordings stored on the camera's microSD card, and **LIVE** returns to live video.
 In playback, the control bar shows a timeline with continuous recording in blue and detections in red; drag it or click a time to play from there, and use the wheel or the magnifier buttons to show a shorter or longer period.
@@ -327,8 +327,10 @@ Clicking a microSD detection notification opens that camera's playback at the de
 Every minute, Camera Viewer checks the selected O-KAM camera's microSD card for new detection recordings and, when notifications are on, shows a desktop notification with the time of the latest one.
 The check uses the live connection.
 
-Camera Viewer records every checked live camera continuously on this computer, in ten-minute Matroska files in the desktop's `Videos/O-KAM Linux/Continuous` folder, and deletes files older than 24 hours.
-This keeps a copy of the last day even if the camera and its microSD card are taken, as long as the computer and the application are running.
+Camera Viewer records every checked live camera continuously on this computer, in ten-minute Matroska files in the desktop's `Videos/O-KAM Linux/Continuous` folder, and keeps the latest 24 recorded hours of each camera.
+Time without recording does not count: a camera that was off or unreachable keeps its last 24 recorded hours, and its oldest files are deleted only as new ones replace them.
+The recordings of a renamed or removed camera stay in the folder until deleted manually.
+This keeps a copy of the last recorded day even if the camera and its microSD card are taken, as long as the computer and the application are running.
 The tray menu switches continuous recording on or off and opens the recordings folder.
 If a camera's recording process stops, that camera's recording restarts after five seconds; only the tray menu changes the continuous recording setting.
 A segment interrupted by a crash or power loss is recovered at the next start.

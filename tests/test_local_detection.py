@@ -811,12 +811,18 @@ class RecordingExcerptTest(unittest.TestCase):
     def test_pending_detection_without_kept_recording_is_discarded(self):
         with tempfile.TemporaryDirectory(prefix="intraswitch_camera_detection_test_") as directory:
             root = Path(directory) / "Detections"
-            engine = SimpleNamespace(_enqueue=Mock())
+            recordings = Path(directory) / "Continuous"
+            recordings.mkdir()
+            engine = SimpleNamespace(_enqueue=Mock(), recordings=recordings)
             pipeline = SimpleNamespace(uid="camera", camera="Garden", prefix="Garden", on_event=Mock())
             now = datetime.now()
+            kept = now - timedelta(hours=60)
+            recording = recordings / f"Garden_{kept - timedelta(minutes=1):%Y%m%d_%H%M%S}.mkv.h264"
+            recording.write_bytes(b"video")
+            os.utime(recording, (kept.timestamp() + 60, kept.timestamp() + 60))
             with patch("local_detection.event_directory", return_value=root):
                 paths = []
-                for name, last in (("expired", now - timedelta(hours=25)), ("recent", now - timedelta(hours=1))):
+                for name, last in (("expired", now - timedelta(hours=25)), ("kept", kept), ("recent", now - timedelta(hours=1))):
                     metadata = root / f"{last:%Y-%m-%d}" / ".metadata" / hashlib.sha256(b"camera").hexdigest()[:16]
                     metadata.mkdir(parents=True, exist_ok=True)
                     paths.append(metadata / f"{name}.json")
@@ -824,9 +830,9 @@ class RecordingExcerptTest(unittest.TestCase):
                         "camera", "Garden", last - timedelta(seconds=5), last, ("cat",), .8,
                     ), "pending")
                 DetectionEngine.recover(engine, pipeline)
-            self.assertEqual([path.exists() for path in paths], [False, True])
-            self.assertEqual([(call.args[0].name, call.args[1].classes) for call in engine._enqueue.call_args_list],
-                             [("recent.json", ("animal",))])
+            self.assertEqual([path.exists() for path in paths], [False, True, True])
+            self.assertEqual(sorted((call.args[0].name, call.args[1].classes) for call in engine._enqueue.call_args_list),
+                             [("kept.json", ("animal",)), ("recent.json", ("animal",))])
 
     def test_disabled_continuous_recording_does_not_start_decoder(self):
         worker = SimpleNamespace(
